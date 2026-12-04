@@ -8,7 +8,7 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
@@ -371,8 +371,9 @@ def create_app(data_root: Path | None = None, web_dist: Path | None = None) -> F
         )
         if not _is_within(parent, root):
             raise HTTPException(status_code=400, detail="Stockage de référence invalide.")
-        parent.mkdir(parents=True, exist_ok=True)
-        target = Path(tempfile.mkdtemp(prefix="reference-", dir=parent)) / filename
+        reference = parent / f"reference-{uuid4().hex}"
+        reference.mkdir(parents=True)
+        target = reference / filename
         try:
             store_upload(file, target, context.artifact_service.max_bytes)
         except Exception:

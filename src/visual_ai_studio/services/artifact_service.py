@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
-from tempfile import mkdtemp
+from uuid import uuid4
 
 from visual_ai_studio.domain.models import (
     Project,
@@ -43,7 +43,8 @@ class ArtifactService:
             exist_ok=True,
         )
 
-        package = Path(mkdtemp(prefix="import-", dir=target))
+        package = target / f"import-{uuid4().hex}"
+        package.mkdir()
         try:
             copied = []
             for source in source_paths:
