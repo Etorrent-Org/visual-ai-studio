@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from contextlib import suppress
+from datetime import UTC, datetime
+
 from visual_ai_studio.domain.models import (
     Artifact,
     HumanConfirmations,
@@ -14,6 +17,7 @@ from visual_ai_studio.infrastructure.automation_runs import (
     AutomationRunRepository,
 )
 from visual_ai_studio.infrastructure.database import (
+    ProjectChangedError,
     ProjectRepository,
 )
 from visual_ai_studio.infrastructure.webhook_client import (
@@ -82,11 +86,15 @@ class SubmissionService:
             error_message=("" if outcome.status == "success" else outcome.message),
         )
 
+        saved_at = project.updated_at
+        project.updated_at = datetime.now(UTC)
         project.status = ProjectStatus.VALIDATED
 
         if outcome.status == "success":
             project.remote_url = outcome.remote_url
 
-        self.projects.save(project)
+        # Une réponse distante ne doit pas écraser un brief ou un import plus récent.
+        with suppress(ProjectChangedError):
+            self.projects.save(project, expected_updated_at=saved_at)
 
         return outcome

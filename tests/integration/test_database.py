@@ -42,3 +42,19 @@ def test_catalog_seeding_contains_eight_collections(tmp_path: Path) -> None:
     service.seed_catalog()
     assert len(service.collections()) == 8
     assert "modèle standard à dupliquer" not in service.styles()
+
+
+def test_database_backup_captures_committed_wal_data(tmp_path: Path) -> None:
+    from contextlib import closing
+    from sqlite3 import connect
+
+    database = Database(tmp_path / "source.db")
+    with closing(connect(database.path)) as writer:
+        assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        writer.execute("CREATE TABLE probe (value TEXT)")
+        writer.execute("INSERT INTO probe VALUES ('copied')")
+        writer.commit()
+        snapshot = database.backup()
+    assert snapshot is not None
+    with closing(connect(snapshot)) as restored:
+        assert restored.execute("SELECT value FROM probe").fetchone() == ("copied",)

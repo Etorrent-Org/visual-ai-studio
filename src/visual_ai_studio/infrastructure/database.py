@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import shutil
+import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -15,9 +15,11 @@ from sqlalchemy import (
     String,
     Text,
     create_engine,
+    delete,
     inspect,
     select,
     text,
+    update,
 )
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import (
@@ -29,7 +31,13 @@ from sqlalchemy.orm import (
     sessionmaker,
 )
 
-from visual_ai_studio.domain.models import Artifact, Brief, Project, ReferenceValue
+from visual_ai_studio.domain.models import (
+    Artifact,
+    Brief,
+    Project,
+    ReferenceValue,
+    ValidationReport,
+)
 from visual_ai_studio.domain.statuses import ArtifactType, ProjectStatus, SyncStatus
 
 
@@ -89,6 +97,18 @@ class ArtifactRow(Base):
     height: Mapped[int | None] = mapped_column(Integer, nullable=True)
     validation_status: Mapped[str] = mapped_column(String(32))
     project: Mapped[ProjectRow] = relationship(back_populates="artifacts")
+
+
+class ArtifactReportRow(Base):
+    __tablename__ = "artifact_reports"
+
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer)
+    report_json: Mapped[str] = mapped_column(Text)
+
+
+class ProjectChangedError(ValueError):
+    """The project changed while an operation was preparing its result."""
 
 
 class AutomationRunRow(Base):
@@ -161,9 +181,15 @@ class Database:
     def backup(self) -> Path | None:
         if not self.path.exists():
             return None
-        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
         backup_path = self.path.with_name(f"{self.path.stem}-{stamp}.bak{self.path.suffix}")
-        shutil.copy2(self.path, backup_path)
+        with (
+            closing(sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True)) as source,
+            closing(sqlite3.connect(backup_path)) as target,
+        ):
+            source.backup(target)
+            if target.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                raise sqlite3.DatabaseError("La copie SQLite n’est pas intègre.")
         return backup_path
 
     @contextmanager
@@ -185,8 +211,22 @@ class ProjectRepository:
     def __init__(self, database: Database) -> None:
         self.database = database
 
-    def save(self, project: Project) -> Project:
+    def save(self, project: Project, *, expected_updated_at: datetime | None = None) -> Project:
         with self.database.session() as session:
+            if expected_updated_at is not None:
+                updated = session.scalar(
+                    update(ProjectRow)
+                    .where(
+                        ProjectRow.id == str(project.id),
+                        ProjectRow.updated_at == expected_updated_at,
+                    )
+                    .values(updated_at=project.updated_at)
+                    .returning(ProjectRow.id)
+                )
+                if updated is None:
+                    raise ProjectChangedError(
+                        "Le projet a changé. Rechargez-le avant de continuer."
+                    )
             row = session.get(ProjectRow, str(project.id))
             if row is None:
                 row = ProjectRow(id=str(project.id))
@@ -308,18 +348,37 @@ class ArtifactRepository:
     def __init__(self, database: Database) -> None:
         self.database = database
 
-    def replace_for_project(self, project_id: UUID, artifacts: list[Artifact]) -> None:
+    def save_report(self, project: Project, report: ValidationReport) -> None:
+        project_id = str(project.id)
+        updated_at = datetime.now(UTC)
         with self.database.session() as session:
-            previous = session.scalars(
-                select(ArtifactRow).where(ArtifactRow.project_id == str(project_id))
+            previous = session.scalar(
+                update(ProjectRow)
+                .where(
+                    ProjectRow.id == project_id,
+                    ProjectRow.version == project.version,
+                    ProjectRow.updated_at == project.updated_at,
+                    ProjectRow.archived_at.is_(None),
+                )
+                .values(status=ProjectStatus.BRIEF.value, updated_at=updated_at)
+                .returning(ProjectRow.id)
             )
-            for row in previous:
-                session.delete(row)
-            for item in artifacts:
+            if previous is None:
+                raise ProjectChangedError("Le projet a changé. Rechargez-le avant de réimporter.")
+
+            session.execute(delete(ArtifactRow).where(ArtifactRow.project_id == project_id))
+            session.merge(
+                ArtifactReportRow(
+                    project_id=project_id,
+                    version=project.version,
+                    report_json=report.model_dump_json(),
+                )
+            )
+            for item in report.artifacts:
                 session.add(
                     ArtifactRow(
                         id=str(item.id),
-                        project_id=str(project_id),
+                        project_id=project_id,
                         artifact_type=item.artifact_type.value,
                         filename=item.filename,
                         local_path=str(item.local_path),
@@ -329,6 +388,17 @@ class ArtifactRepository:
                         validation_status=item.validation_status,
                     )
                 )
+        project.status = ProjectStatus.BRIEF
+        project.updated_at = updated_at
+
+    def stored_report(self, project: Project) -> tuple[bool, ValidationReport | None]:
+        with self.database.session() as session:
+            row = session.get(ArtifactReportRow, str(project.id))
+            if row is None:
+                return False, None
+            if row.version != project.version:
+                return True, None
+            return True, ValidationReport.model_validate_json(row.report_json)
 
     def list_for_project(self, project_id: UUID) -> list[Artifact]:
         with self.database.session() as session:

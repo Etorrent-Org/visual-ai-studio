@@ -49,42 +49,57 @@ class ProjectService:
         project = Project(title=title, slug=slugify(title), brief=Brief(title=title))
         return self.projects.save(project)
 
-    def save_brief(self, project: Project, brief: Brief) -> Project:
+    def save_brief(
+        self, project: Project, brief: Brief, *, has_result: bool = False
+    ) -> Project:
+        saved_at = project.updated_at
         previous_hash = brief_fingerprint(project.brief)
         new_hash = brief_fingerprint(brief)
         project.brief = brief
         project.title = brief.title.strip() or project.title
         project.slug = slugify(project.title)
         project.updated_at = datetime.now(UTC)
-        if project.prompt_text and previous_hash != new_hash:
+        if (project.prompt_text or has_result) and previous_hash != new_hash:
             project.version += 1
             project.prompt_text = ""
             project.prompt_hash = ""
             project.prompt_brief_hash = ""
+            project.remote_url = ""
             project.status = ProjectStatus.BRIEF
-        return self.projects.save(project)
+        return self.projects.save(project, expected_updated_at=saved_at)
 
     def generate_prompt(self, project: Project) -> Project:
+        saved_at = project.updated_at
         result = build_prompt(project.brief)
         project.prompt_text = result.text
         project.prompt_hash = result.sha256
         project.prompt_brief_hash = result.brief_sha256
         project.status = ProjectStatus.BRIEF
         project.updated_at = datetime.now(UTC)
-        return self.projects.save(project)
+        return self.projects.save(project, expected_updated_at=saved_at)
 
     def mark_sent_to_agent(self, project: Project) -> Project:
         if not project.prompt_text:
             raise ValueError("Préparez le prompt Studio Visuel avant de continuer.")
-        project.status = ProjectStatus.BRIEF
-        project.updated_at = datetime.now(UTC)
-        return self.projects.save(project)
+        return project
 
     def archive(self, project: Project) -> Project:
+        if project.status is ProjectStatus.ARCHIVED:
+            return project
+        saved_at = project.updated_at
         project.status = ProjectStatus.ARCHIVED
         project.archived_at = datetime.now(UTC)
         project.updated_at = project.archived_at
-        return self.projects.save(project)
+        return self.projects.save(project, expected_updated_at=saved_at)
+
+    def restore(self, project: Project) -> Project:
+        if project.status is not ProjectStatus.ARCHIVED:
+            return project
+        saved_at = project.updated_at
+        project.status = ProjectStatus.BRIEF
+        project.archived_at = None
+        project.updated_at = datetime.now(UTC)
+        return self.projects.save(project, expected_updated_at=saved_at)
 
     def duplicate(self, project: Project) -> Project:
         title = f"{project.title} — copie"

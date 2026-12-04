@@ -111,6 +111,7 @@ export interface AppSettings {
   agent_url: string;
   max_file_size_mb: number;
   storage_root: string;
+  preview?: boolean;
 }
 
 export interface SettingsUpdate {

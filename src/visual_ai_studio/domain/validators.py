@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, UnidentifiedImageError
+from PIL import Image
 
 from .models import Artifact, ValidationIssue, ValidationReport
 from .statuses import ArtifactType
@@ -76,7 +76,7 @@ def _validate_image(
 
     except (
         OSError,
-        UnidentifiedImageError,
+        Image.DecompressionBombError,
     ):
         return (
             None,

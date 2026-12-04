@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import contextlib
-import os
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import keyring
 from platformdirs import (
@@ -76,15 +76,22 @@ class SettingsStore:
         self,
         settings: AppSettings,
     ) -> None:
-        self.path.parent.mkdir(
-            parents=True,
-            exist_ok=True,
-        )
+        self._write(self.path, settings.model_dump_json(indent=2))
 
-        self.path.write_text(
-            settings.model_dump_json(indent=2),
-            encoding="utf-8",
-        )
+    @staticmethod
+    def _write(path: Path, content: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = None
+        try:
+            with NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=path.parent, delete=False
+            ) as stream:
+                temporary = Path(stream.name)
+                stream.write(content)
+            temporary.replace(path)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
 
     @property
     def secret_path(self) -> Path:
@@ -107,10 +114,7 @@ class SettingsStore:
     def set_secret(self, secret: str) -> None:
         secret = secret.strip()
         if secret:
-            self.secret_path.parent.mkdir(parents=True, exist_ok=True)
-            self.secret_path.write_text(secret, encoding="utf-8")
-            with contextlib.suppress(OSError):
-                os.chmod(self.secret_path, 0o600)
+            self._write(self.secret_path, secret)
             with contextlib.suppress(Exception):
                 keyring.set_password(SERVICE_NAME, SECRET_ACCOUNT, secret)
             return

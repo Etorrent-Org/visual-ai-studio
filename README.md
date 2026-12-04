@@ -194,3 +194,9 @@ Visual AI Studio est distribué sous **licence MIT**. Consultez [`LICENSE`](LICE
 ## Version
 
 Version web : **0.3.0**.
+
+## Préproduction et maintenance
+
+La bibliothèque permet de reprendre un projet au brief, au prompt, au résultat ou à l'export selon son avancement. Un changement de brief crée une nouvelle version quand le projet possède déjà un prompt ou un résultat. Le rapport est enregistré avec son paquet et reste consultable après redémarrage.
+
+La [recette isolée et le guide de déploiement](docs/PREPRODUCTION-DEPLOIEMENT.md) détaillent le démarrage sans données réelles, les tests Chromium et le retour arrière. L'[audit du refactoring](docs/AUDIT-REFACTORING-20261204.md) documente les écarts et les évolutions proposées.

@@ -2,20 +2,17 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
+from tempfile import mkdtemp
 
 from visual_ai_studio.domain.models import (
     Project,
     ValidationReport,
-)
-from visual_ai_studio.domain.statuses import (
-    ProjectStatus,
 )
 from visual_ai_studio.domain.validators import (
     validate_artifact_package,
 )
 from visual_ai_studio.infrastructure.database import (
     ArtifactRepository,
-    ProjectRepository,
 )
 
 
@@ -23,12 +20,10 @@ class ArtifactService:
     def __init__(
         self,
         artifacts: ArtifactRepository,
-        projects: ProjectRepository,
         projects_dir: Path,
         max_file_size_mb: int = 50,
     ) -> None:
         self.artifacts = artifacts
-        self.projects = projects
         self.projects_dir = projects_dir
         self.max_bytes = max_file_size_mb * 1024 * 1024
 
@@ -48,36 +43,25 @@ class ArtifactService:
             exist_ok=True,
         )
 
-        copied: list[Path] = []
+        package = Path(mkdtemp(prefix="import-", dir=target))
+        try:
+            copied = []
+            for source in source_paths:
+                if source.is_file():
+                    destination = package / source.name
+                    shutil.copy2(source, destination)
+                    copied.append(destination)
 
-        for source in source_paths:
-            if not source.is_file():
-                continue
-
-            destination = target / source.name
-
-            shutil.copy2(
-                source,
-                destination,
+            report = validate_artifact_package(
+                project.id,
+                copied,
+                expected_width=project.brief.target_width,
+                expected_height=project.brief.target_height,
             )
-
-            copied.append(destination)
-
-        report = validate_artifact_package(
-            project.id,
-            copied,
-            expected_width=(project.brief.target_width),
-            expected_height=(project.brief.target_height),
-        )
-
-        self.artifacts.replace_for_project(
-            project.id,
-            report.artifacts,
-        )
-
-        project.status = ProjectStatus.BRIEF
-
-        self.projects.save(project)
+            self.artifacts.save_report(project, report)
+        except Exception:
+            shutil.rmtree(package, ignore_errors=True)
+            raise
 
         return report
 

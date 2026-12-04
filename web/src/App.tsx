@@ -1,8 +1,6 @@
 import {
-  Archive,
   ArrowLeft,
   Check,
-  ChevronLeft,
   ChevronRight,
   Clipboard,
   Copy,
@@ -17,10 +15,8 @@ import {
   Layers3,
   Link2,
   Minus,
-  Palette,
   PlugZap,
   Plus,
-  Search,
   Send,
   Settings,
   SlidersHorizontal,
@@ -30,36 +26,27 @@ import {
   WandSparkles,
   X,
 } from "lucide-react";
-import { AnimatePresence, motion } from "framer-motion";
 import {
   type ChangeEvent,
   type DragEvent,
   type ReactNode,
   useEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
 import { ApiError, api } from "./api";
+import { ProjectLibrary } from "./ProjectLibrary";
+import { ConfirmModal, StorageModal, type ConfirmState } from "./WorkspaceDialogs";
 import type {
   BootstrapData,
   Brief,
   DirectoryListing,
   Project,
-  ProjectStatus,
   SubmissionOutcome,
   ValidationReport,
 } from "./types";
 
 type View = "projects" | "brief" | "prompt" | "validation" | "export" | "settings";
-
-type ConfirmState = {
-  title: string;
-  body: ReactNode;
-  confirmLabel: string;
-  danger?: boolean;
-  action: () => Promise<void> | void;
-};
 
 type ToastState = {
   tone: "success" | "warning" | "error" | "info";
@@ -110,47 +97,9 @@ function isSimilarCollectionError(error: unknown): error is ApiError {
   );
 }
 
-function projectDate(value: string): string {
-  return new Intl.DateTimeFormat("fr-FR", {
-    dateStyle: "short",
-    timeStyle: "short",
-  }).format(new Date(value));
-}
-
-function statusClass(status: ProjectStatus): string {
-  if (status === "Validé") return "status status--valid";
-  if (status === "Archivé") return "status status--archived";
-  return "status status--brief";
-}
-
 function sortProjects(projects: Project[]): Project[] {
   return [...projects].sort(
     (a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime(),
-  );
-}
-
-function IconButton({
-  children,
-  onClick,
-  title,
-  disabled,
-}: {
-  children: ReactNode;
-  onClick: () => void;
-  title: string;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      className="icon-button"
-      onClick={onClick}
-      title={title}
-      aria-label={title}
-      disabled={disabled}
-    >
-      {children}
-    </button>
   );
 }
 
@@ -177,162 +126,45 @@ function PageTitle({
   );
 }
 
-function WorkflowRail({ view }: { view: View }) {
-  const steps: Array<{ key: View; label: string; icon: ReactNode }> = [
-    { key: "brief", label: "Brief", icon: <SlidersHorizontal size={17} /> },
-    { key: "prompt", label: "Studio Visuel", icon: <WandSparkles size={17} /> },
-    { key: "validation", label: "Validation", icon: <ImageIcon size={17} /> },
-    { key: "export", label: "Export", icon: <Send size={17} /> },
-  ];
-  const current = Math.max(0, steps.findIndex((step) => step.key === view));
+type Step = "brief" | "prompt" | "validation" | "export";
 
-  return (
-    <div className="workflow-rail" aria-label="Étapes du projet">
-      {steps.map((step, index) => (
-        <div
-          className={`workflow-step ${index <= current ? "workflow-step--active" : ""}`}
-          key={step.key}
-        >
-          <span className="workflow-step__icon">{step.icon}</span>
-          <span>{step.label}</span>
-          {index < steps.length - 1 ? <i /> : null}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function ConfirmModal({
-  state,
-  onClose,
-}: {
-  state: ConfirmState | null;
-  onClose: () => void;
-}) {
-  if (!state) return null;
-  return (
-    <div className="modal-backdrop" role="presentation" onMouseDown={onClose}>
-      <motion.div
-        initial={{ opacity: 0, scale: 0.96, y: 12 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="modal"
-        role="dialog"
-        aria-modal="true"
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        <div className="modal__head">
-          <h2>{state.title}</h2>
-          <IconButton onClick={onClose} title="Fermer">
-            <X size={18} />
-          </IconButton>
-        </div>
-        <div className="modal__body">{state.body}</div>
-        <div className="modal__actions">
-          <button type="button" className="button button--ghost" onClick={onClose}>
-            Annuler
-          </button>
-          <button
-            type="button"
-            className={`button ${state.danger ? "button--danger" : "button--primary"}`}
-            onClick={async () => {
-              const action = state.action;
-              onClose();
-              await action();
-            }}
-          >
-            {state.confirmLabel}
-          </button>
-        </div>
-      </motion.div>
-    </div>
-  );
-}
-
-function StorageModal({
-  listing,
-  busy,
-  onBrowse,
-  onChoose,
-  onClose,
-}: {
-  listing: DirectoryListing | null;
+function WorkflowRail({ view, project, busy, onStep }: {
+  view: View;
+  project: Project;
   busy: boolean;
-  onBrowse: (path: string) => Promise<void>;
-  onChoose: (path: string) => void;
-  onClose: () => void;
+  onStep: (step: Step) => void;
 }) {
-  if (!listing) return null;
+  const steps: Array<{ key: Step; label: string; icon: ReactNode; enabled: boolean }> = [
+    { key: "brief", label: "Brief", icon: <SlidersHorizontal size={17} />, enabled: true },
+    { key: "prompt", label: "Prompt", icon: <WandSparkles size={17} />, enabled: !!project.prompt_text && project.status !== "Archivé" },
+    { key: "validation", label: "Résultat", icon: <ImageIcon size={17} />, enabled: true },
+    { key: "export", label: "Export", icon: <Send size={17} />, enabled: project.status === "Validé" },
+  ];
   return (
-    <div className="modal-backdrop" role="presentation" onMouseDown={onClose}>
-      <motion.div
-        initial={{ opacity: 0, scale: 0.97, y: 12 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="modal modal--folder"
-        role="dialog"
-        aria-modal="true"
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        <div className="modal__head">
-          <div>
-            <div className="eyebrow">Volume Docker</div>
-            <h2>Choisir le dossier des projets</h2>
-          </div>
-          <IconButton onClick={onClose} title="Fermer">
-            <X size={18} />
-          </IconButton>
-        </div>
-        <div className="folder-current">
-          <FolderOpen size={18} />
-          <span>{listing.current}</span>
-        </div>
-        <div className="folder-grid">
-          {listing.current !== listing.root ? (
-            <button
-              type="button"
-              className="folder-card folder-card--parent"
-              onClick={() => void onBrowse(listing.parent)}
-              disabled={busy}
-            >
-              <ChevronLeft size={20} />
-              <span>Dossier parent</span>
-            </button>
-          ) : null}
-          {listing.children.map((child) => (
-            <button
-              type="button"
-              className="folder-card"
-              key={child.path}
-              onClick={() => void onBrowse(child.path)}
-              disabled={busy}
-            >
-              <Folder size={22} />
-              <span>{child.name}</span>
-              <ChevronRight size={17} />
-            </button>
-          ))}
-          {!listing.children.length && listing.current === listing.root ? (
-            <div className="empty-note">Aucun sous-dossier disponible.</div>
-          ) : null}
-        </div>
-        <div className="modal__actions">
-          <button type="button" className="button button--ghost" onClick={onClose}>
-            Annuler
-          </button>
-          <button
-            type="button"
-            className="button button--primary"
-            onClick={() => onChoose(listing.current)}
-          >
-            Utiliser ce dossier
-          </button>
-        </div>
-      </motion.div>
-    </div>
+    <nav className="workflow-rail" aria-label="Étapes du projet">
+      {steps.map(({ key, label, icon, enabled }) => (
+        <button
+          type="button"
+          className={`workflow-step ${key === view ? "workflow-step--active" : ""}`}
+          key={key}
+          aria-current={key === view ? "step" : undefined}
+          disabled={!enabled || busy}
+          onClick={() => onStep(key)}
+        >
+          <span className="workflow-step__icon" aria-hidden="true">{icon}</span>
+          <span>{label}</span>
+        </button>
+      ))}
+    </nav>
   );
 }
 
 export default function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapData | null>(null);
+  const [bootstrapError, setBootstrapError] = useState("");
+  const [draftState, setDraftState] = useState<"saved" | "pending" | "saving" | "error">("saved");
+  const savedBrief = useRef("");
+  const draftRequest = useRef<Promise<Project> | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [currentProject, setCurrentProject] = useState<Project | null>(null);
   const [brief, setBrief] = useState<Brief | null>(null);
@@ -352,10 +184,7 @@ export default function App() {
   const [webhookSecretConfigured, setWebhookSecretConfigured] = useState(false);
   const [timeoutSeconds, setTimeoutSeconds] = useState(300);
   const [connectionTest, setConnectionTest] = useState<SubmissionOutcome | null>(null);
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"" | ProjectStatus>("");
   const [collectionHint, setCollectionHint] = useState<string[]>([]);
-  const initialBrief = useRef(true);
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   const referenceInput = useRef<HTMLInputElement>(null);
@@ -374,15 +203,17 @@ export default function App() {
     setTimeoutSeconds(data.settings.timeout_seconds);
   };
 
+  const loadWorkspace = async () => {
+    setBootstrapError("");
+    try {
+      applyBootstrap(await api.bootstrap());
+    } catch (error) {
+      setBootstrapError(errorMessage(error));
+    }
+  };
+
   useEffect(() => {
-    void (async () => {
-      try {
-        const data = await api.bootstrap();
-        applyBootstrap(data);
-      } catch (error) {
-        showToast("error", errorMessage(error));
-      }
-    })();
+    void loadWorkspace();
   }, []);
 
   useEffect(() => {
@@ -401,7 +232,7 @@ export default function App() {
       const rest = existing.filter((item) => item.id !== project.id);
       return sortProjects([project, ...rest]);
     });
-    if (currentProject?.id === project.id) setCurrentProject(project);
+    setCurrentProject((active) => active?.id === project.id ? project : active);
   };
 
   const refreshCatalog = async () => {
@@ -409,52 +240,55 @@ export default function App() {
     applyBootstrap(data);
   };
 
-  useEffect(() => {
-    if (!currentProject || !brief || view !== "brief") return;
-    if (initialBrief.current) {
-      initialBrief.current = false;
-      return;
+  const persistDraft = async (project: Project, draft: Brief, confirmCollection = false) => {
+    if (draftRequest.current) {
+      await draftRequest.current.catch(() => undefined);
     }
+    const snapshot = JSON.stringify(draft);
+    if (!confirmCollection && snapshot === savedBrief.current) return api.getProject(project.id);
+
+    setDraftState("saving");
+    const request = api.saveBrief(project.id, draft, confirmCollection).then((result) => {
+      savedBrief.current = snapshot;
+      replaceProject(result.project);
+      setCollectionHint([]);
+      setDraftState("saved");
+      if (result.prompt_invalidated) {
+        setValidation(emptyValidation);
+        setApproved(false);
+        showToast("warning", "Brief modifié. Préparez un nouveau prompt pour cette version.");
+      }
+      return result.project;
+    }).catch((error: unknown) => {
+      setDraftState("error");
+      if (isSimilarCollectionError(error)) {
+        const detail = error.detail as { similar?: string[] };
+        setCollectionHint(detail.similar ?? []);
+      }
+      throw error;
+    }).finally(() => {
+      if (draftRequest.current === request) draftRequest.current = null;
+    });
+    draftRequest.current = request;
+    return request;
+  };
+
+  const dirty = Boolean(brief && JSON.stringify(brief) !== savedBrief.current);
+
+  useEffect(() => {
+    if (!currentProject || !brief || view !== "brief" || busy || !dirty || currentProject.status === "Archivé") return;
     const timer = window.setTimeout(() => {
-      void api
-        .saveBrief(currentProject.id, brief)
-        .then(({ project }) => {
-          replaceProject(project);
-          setCollectionHint([]);
-        })
-        .catch((error) => {
-          if (isSimilarCollectionError(error)) {
-            const detail = error.detail as { similar?: string[] };
-            setCollectionHint(detail.similar ?? []);
-            return;
-          }
-          showToast("warning", `Autosauvegarde : ${errorMessage(error)}`);
-        });
+      void persistDraft(currentProject, brief).catch(() => undefined);
     }, 800);
     return () => window.clearTimeout(timer);
-  }, [brief, currentProject?.id, view]);
+  }, [brief, currentProject?.id, view, busy, dirty]);
 
-  const filteredProjects = useMemo(() => {
-    const needle = search.trim().toLocaleLowerCase("fr-FR");
-    return projects.filter((project) => {
-      const statusOk = !statusFilter || project.status === statusFilter;
-      const haystack = `${project.title} ${project.brief.collection} ${project.brief.style}`.toLocaleLowerCase(
-        "fr-FR",
-      );
-      const textOk = !needle || haystack.includes(needle);
-      return statusOk && textOk;
-    });
-  }, [projects, search, statusFilter]);
-
-  const metrics = useMemo(
-    () => ({
-      total: projects.length,
-      brief: projects.filter((project) => project.status === "Brief").length,
-      valid: projects.filter((project) => project.status === "Validé").length,
-      archived: projects.filter((project) => project.status === "Archivé").length,
-    }),
-    [projects],
-  );
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
 
   const setProject = (project: Project) => {
     setCurrentProject(project);
@@ -463,7 +297,8 @@ export default function App() {
     setApproved(false);
     setSubmission(null);
     setCollectionHint([]);
-    initialBrief.current = true;
+    savedBrief.current = JSON.stringify(project.brief);
+    setDraftState("saved");
   };
 
   const createProject = async () => {
@@ -481,8 +316,21 @@ export default function App() {
   };
 
   const openProject = async (project: Project) => {
-    setProject(project);
-    setView("brief");
+    setBusy(true);
+    try {
+      const current = await api.getProject(project.id);
+      const report = await api.getValidation(current.id);
+      setProject(current);
+      setValidation(report);
+      setApproved(report.ready);
+      if (report.ready) setView("export");
+      else if (report.artifacts.length || report.issues.length) setView("validation");
+      else setView(current.prompt_text && current.status !== "Archivé" ? "prompt" : "brief");
+    } catch (error) {
+      showToast("error", errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const duplicateProject = async (project: Project) => {
@@ -523,16 +371,46 @@ export default function App() {
     });
   };
 
-  const navigate = (target: "projects" | "brief" | "settings") => {
-    if (target === "brief" && !currentProject) {
-      showToast("info", "Sélectionnez ou créez d’abord un projet.");
-      setView("projects");
-      return;
+  const restoreProject = async (project: Project) => {
+    setBusy(true);
+    try {
+      replaceProject(await api.restoreProject(project.id));
+      showToast("success", `« ${project.title} » est de retour dans les projets en cours.`);
+    } catch (error) {
+      showToast("error", errorMessage(error));
+    } finally {
+      setBusy(false);
     }
-    setView(target);
+  };
+
+  const navigate = async (target: View) => {
+    if (busy || target === view) return;
+    setBusy(true);
+    try {
+      let project = currentProject;
+      if (view === "brief" && project && brief && (dirty || draftRequest.current)) {
+        project = await persistDraft(project, brief);
+      }
+      if (target === "prompt" && !project?.prompt_text) return;
+      if (project && (target === "validation" || target === "export")) {
+        const report = await api.getValidation(project.id);
+        setValidation(report);
+        setApproved(report.ready);
+        if (target === "export" && !report.ready) {
+          setView("validation");
+          return;
+        }
+      }
+      setView(target);
+    } catch (error) {
+      showToast("warning", `Brouillon à vérifier. ${errorMessage(error)}`);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const updateBrief = <K extends keyof Brief>(key: K, value: Brief[K]) => {
+    setDraftState("pending");
     setBrief((current) => {
       if (!current) return current;
       return { ...current, [key]: value } as Brief;
@@ -563,15 +441,8 @@ export default function App() {
     if (!currentProject || !brief) return;
     setBusy(true);
     try {
-      const result = await api.saveBrief(currentProject.id, brief, confirmCollection);
-      replaceProject(result.project);
-      setProject(result.project);
-      setView("brief");
-      if (result.prompt_invalidated) {
-        showToast("warning", "Le brief a changé : le prompt Studio Visuel doit être régénéré.");
-      } else {
-        showToast("success", "Brouillon enregistré.");
-      }
+      await persistDraft(currentProject, brief, confirmCollection);
+      showToast("success", "Brouillon enregistré.");
     } catch (error) {
       if (isSimilarCollectionError(error)) {
         similarCollectionDialog(error, saveBrief);
@@ -587,10 +458,10 @@ export default function App() {
     if (!currentProject || !brief) return;
     setBusy(true);
     try {
+      await draftRequest.current?.catch(() => undefined);
       const project = await api.preparePrompt(currentProject.id, brief, confirmCollection);
       replaceProject(project);
-      setCurrentProject(project);
-      setBrief(structuredClone(project.brief));
+      setProject(project);
       setView("prompt");
     } catch (error) {
       if (isSimilarCollectionError(error)) {
@@ -607,11 +478,12 @@ export default function App() {
     if (!currentProject) return;
     setBusy(true);
     try {
-      const project = await api.markSent(currentProject.id);
-      replaceProject(project);
-      setCurrentProject(project);
-      setValidation(emptyValidation);
-      setApproved(false);
+      const report = await api.getValidation(currentProject.id);
+      if (!report.artifacts.length && !report.issues.length) {
+        replaceProject(await api.markSent(currentProject.id));
+      }
+      setValidation(report);
+      setApproved(report.ready);
       setView("validation");
     } catch (error) {
       showToast("error", errorMessage(error));
@@ -637,13 +509,14 @@ export default function App() {
   };
 
   const importFiles = async (files: File[]) => {
-    if (!currentProject || !files.length) return;
+    if (!currentProject || !files.length || busy || currentProject.status === "Archivé") return;
     setBusy(true);
     try {
       const report = await api.importArtifacts(currentProject.id, files);
       setValidation(report);
       setApproved(false);
       setSubmission(null);
+      replaceProject(await api.getProject(currentProject.id));
     } catch (error) {
       showToast("error", errorMessage(error));
     } finally {
@@ -653,14 +526,33 @@ export default function App() {
 
   const approveResult = async (checked: boolean) => {
     if (!currentProject) return;
-    setApproved(checked);
+    setBusy(true);
     try {
       const result = await api.approve(currentProject.id, checked);
       replaceProject(result.project);
-      setCurrentProject(result.project);
+      setApproved(result.ready);
       if (result.ready) setView("export");
     } catch (error) {
       showToast("error", errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const copyPrompt = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast("success", "Prompt copié.");
+    } catch {
+      const prompt = document.querySelector(".prompt-preview");
+      const selection = window.getSelection();
+      if (prompt && selection) {
+        const range = document.createRange();
+        range.selectNodeContents(prompt);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+      showToast("info", "Copie automatique indisponible. Copiez le texte sélectionné.");
     }
   };
 
@@ -757,7 +649,12 @@ export default function App() {
       <div className="loading-screen">
         <img className="loading-et-seal" src="/brand/erwann-seal.svg" alt="Erwann — エルワン" width={56} height={56} />
         <strong>IA Art Studio Pro</strong>
-        <span>Chargement de l’atelier visuel…</span>
+        {bootstrapError ? (
+          <>
+            <span role="alert">Impossible d’ouvrir l’atelier. {bootstrapError}</span>
+            <button type="button" className="button button--soft" onClick={() => void loadWorkspace()}>Réessayer</button>
+          </>
+        ) : <span role="status">Chargement de l’atelier visuel…</span>}
       </div>
     );
   }
@@ -768,8 +665,6 @@ export default function App() {
 
   return (
     <div className="app-shell et-root">
-      <div className="ambient ambient--one" />
-      <div className="ambient ambient--two" />
 
       <aside className="sidebar">
         <div className="brand-lockup">
@@ -781,756 +676,621 @@ export default function App() {
           </div>
         </div>
 
-        <nav>
+        <nav aria-label="Navigation principale">
           <button
             type="button"
             aria-label="Projets"
             className={view === "projects" ? "nav-item nav-item--active" : "nav-item"}
-            onClick={() => navigate("projects")}
+            disabled={busy}
+            aria-current={view === "projects" ? "page" : undefined}
+            onClick={() => void navigate("projects")}
           >
             <Layers3 size={19} />
             <span>Projets</span>
           </button>
           <button
             type="button"
-            aria-label="Créer"
-            className={["brief", "prompt", "validation", "export"].includes(view) ? "nav-item nav-item--active" : "nav-item"}
-            onClick={() => navigate("brief")}
-          >
-            <Palette size={19} />
-            <span>Créer</span>
-          </button>
-          <button
-            type="button"
             aria-label="Administration"
             className={view === "settings" ? "nav-item nav-item--active" : "nav-item"}
-            onClick={() => navigate("settings")}
+            disabled={busy}
+            aria-current={view === "settings" ? "page" : undefined}
+            onClick={() => void navigate("settings")}
           >
             <Settings size={19} />
             <span>Administration</span>
           </button>
         </nav>
 
-        <div className="sidebar-foot">
-          <span className="sidebar-foot__dot" />
-          <div>
-            <strong>Docker Web</strong>
-            <span>v0.3.0</span>
-          </div>
-        </div>
       </aside>
 
-      <main className="workspace">
+      <main className="workspace" aria-busy={busy}>
+        {bootstrap.settings.preview && <p className="preview-banner">Préproduction · Intégrations externes désactivées</p>}
         {currentProject && ["brief", "prompt", "validation", "export"].includes(view) ? (
           <div className="project-context">
             <div>
-              <span>Projet actif</span>
+              <span>Version {currentProject.version} · {currentProject.status}</span>
               <strong>{currentProject.title}</strong>
             </div>
-            <WorkflowRail view={view} />
+            <WorkflowRail view={view} project={currentProject} busy={busy} onStep={(step) => void navigate(step)} />
           </div>
         ) : null}
 
-        <AnimatePresence mode="wait">
-          <motion.section
-            key={view}
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.22 }}
-            className="page"
-          >
-            {view === "projects" ? (
-              <>
-                <PageTitle
-                  eyebrow="Bibliothèque"
-                  title="Projets"
-                  subtitle="Brief → Studio Visuel → validation → export"
-                  actions={
-                    <button
-                      type="button"
-                      className="button button--primary"
-                      onClick={() => void createProject()}
-                      disabled={busy}
-                    >
-                      <Plus size={18} /> Nouveau projet
-                    </button>
-                  }
-                />
+        <section className="page" key={view}>
+        {view === "projects" && (
+          <ProjectLibrary
+            projects={projects}
+            busy={busy}
+            onCreate={() => void createProject()}
+            onOpen={(project) => void openProject(project)}
+            onDuplicate={(project) => void duplicateProject(project)}
+            onArchive={askArchive}
+            onRestore={(project) => void restoreProject(project)}
+          />
+        )}
 
-                <div className="metric-grid">
-                  {[
-                    ["Projets", metrics.total, "Total", "metric-card--violet"],
-                    ["Brief", metrics.brief, "À préparer", "metric-card--blue"],
-                    ["Validé", metrics.valid, "Prêts ou exportés", "metric-card--green"],
-                    ["Archivé", metrics.archived, "Historique", "metric-card--slate"],
-                  ].map(([label, value, hint, className]) => (
-                    <motion.div
-                      whileHover={{ y: -3 }}
-                      className={`metric-card ${className}`}
-                      key={String(label)}
-                    >
-                      <span className="metric-card__glow" />
-                      <strong>{value}</strong>
-                      <b>{label}</b>
-                      <small>{hint}</small>
-                    </motion.div>
-                  ))}
+        {view === "brief" && brief && currentProject ? (
+          <>
+            <PageTitle
+              eyebrow="Création"
+              title="Brief créatif"
+              subtitle="Structurez précisément la demande avant le passage dans Studio Visuel."
+            />
+
+            <fieldset className="brief-fields" disabled={busy || currentProject.status === "Archivé"}>
+              <div className="format-banner">
+                <div className="format-banner__icon"><ImageIcon size={22} /></div>
+                <div>
+                  <strong>Instagram Feed</strong>
+                  <span>
+                    canal IA-Art • 1080 × 1350 • 4:5
+                  </span>
                 </div>
+                <span className="format-pill">{brief.post_image_count} visuel{brief.post_image_count > 1 ? "s" : ""}</span>
+              </div>
 
-                <div className="panel projects-panel">
-                  <div className="panel-head">
+              <div className="brief-grid">
+                <div className="panel form-panel">
+                  <div className="panel-head panel-head--compact">
                     <div>
-                      <span className="eyebrow">Collection de travail</span>
-                      <h2>Liste des projets</h2>
-                    </div>
-                    <div className="project-filters">
-                      <label className="search-box">
-                        <Search size={17} />
-                        <input
-                          value={search}
-                          onChange={(event) => setSearch(event.target.value)}
-                          placeholder="Rechercher par nom, collection ou style…"
-                        />
-                      </label>
-                      <select
-                        value={statusFilter}
-                        onChange={(event) => setStatusFilter(event.target.value as "" | ProjectStatus)}
-                      >
-                        <option value="">Tous les statuts</option>
-                        {bootstrap.statuses.map((status) => (
-                          <option value={status} key={status}>{status}</option>
-                        ))}
-                      </select>
+                      <span className="eyebrow">Essentiel</span>
+                      <h2>Demande</h2>
                     </div>
                   </div>
 
-                  <div className="project-table-wrap">
-                    <table className="project-table">
-                      <thead>
-                        <tr>
-                          <th>Projet</th>
-                          <th>Collection</th>
-                          <th>Style</th>
-                          <th>Statut</th>
-                          <th>Dernière modification</th>
-                          <th aria-label="Actions" />
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {filteredProjects.map((project) => (
-                          <tr key={project.id} onDoubleClick={() => void openProject(project)}>
-                            <td>
-                              <button
-                                type="button"
-                                className="project-title-button"
-                                onClick={() => void openProject(project)}
-                              >
-                                {project.title}
-                              </button>
-                            </td>
-                            <td>{project.brief.collection || "—"}</td>
-                            <td>{project.brief.style || "—"}</td>
-                            <td><span className={statusClass(project.status)}>{project.status}</span></td>
-                            <td>{projectDate(project.updated_at)}</td>
-                            <td>
-                              <div className="table-actions">
-                                <IconButton onClick={() => void openProject(project)} title="Ouvrir">
-                                  <ExternalLink size={16} />
-                                </IconButton>
-                                <IconButton onClick={() => void duplicateProject(project)} title="Dupliquer">
-                                  <Copy size={16} />
-                                </IconButton>
-                                <IconButton onClick={() => askArchive(project)} title="Archiver">
-                                  <Archive size={16} />
-                                </IconButton>
-                              </div>
-                            </td>
-                          </tr>
+                  <div className="field-grid field-grid--two">
+                    <label className="field">
+                      <span>Sortie *</span>
+                      <input value="Instagram Feed" readOnly />
+                    </label>
+                    <label className="field">
+                      <span>Nom du projet *</span>
+                      <input
+                        value={brief.title}
+                        onChange={(event) => updateBrief("title", event.target.value)}
+                      />
+                    </label>
+                    <label className="field">
+                      <span>Collection / campagne</span>
+                      <input
+                        list="collection-list"
+                        value={brief.collection}
+                        onChange={(event) => updateBrief("collection", event.target.value)}
+                      />
+                      <datalist id="collection-list">
+                        {bootstrap.collections.map((item) => (
+                          <option value={item.value} key={item.id} />
                         ))}
-                      </tbody>
-                    </table>
-                    {!filteredProjects.length ? (
-                      <div className="empty-state">
-                        <Layers3 size={28} />
-                        <strong>Aucun projet à afficher</strong>
-                        <span>Modifiez la recherche ou créez un nouveau projet.</span>
+                      </datalist>
+                      {collectionHint.length ? (
+                        <small className="field-warning">Proche : {collectionHint.join(", ")}</small>
+                      ) : null}
+                    </label>
+                    <label className="field">
+                      <span>Style</span>
+                      <input
+                        list="style-list"
+                        value={brief.style}
+                        onChange={(event) => updateBrief("style", event.target.value)}
+                      />
+                      <datalist id="style-list">
+                        {bootstrap.styles.map((style) => <option value={style} key={style} />)}
+                      </datalist>
+                    </label>
+                  </div>
+
+                  <label className="field">
+                    <span>Idée / demande *</span>
+                    <textarea
+                      rows={6}
+                      value={brief.raw_idea}
+                      onChange={(event) => updateBrief("raw_idea", event.target.value)}
+                      placeholder="Décrivez le visuel à créer, son objectif et le résultat attendu…"
+                    />
+                  </label>
+
+                  <div className="field-grid field-grid--two">
+                    <label className="field">
+                      <span>Audience</span>
+                      <input value={brief.audience} onChange={(event) => updateBrief("audience", event.target.value)} />
+                    </label>
+                    <div className="field">
+                      <span>Visuels dans le post</span>
+                      <div className="image-count-control">
+                        <button
+                          type="button"
+                          onClick={() => updateBrief("post_image_count", Math.max(1, brief.post_image_count - 1))}
+                          disabled={brief.post_image_count <= 1}
+                        ><Minus size={18} /></button>
+                        <strong>{brief.post_image_count}</strong>
+                        <button
+                          type="button"
+                          onClick={() => updateBrief("post_image_count", Math.min(10, brief.post_image_count + 1))}
+                          disabled={brief.post_image_count >= 10}
+                        ><Plus size={18} /></button>
+                        <span>image(s)</span>
                       </div>
+                    </div>
+                  </div>
+
+                  <label className="field">
+                    <span>Texte dans l’image</span>
+                    <input
+                      value={brief.text_overlay}
+                      onChange={(event) => updateBrief("text_overlay", event.target.value)}
+                      placeholder="Laisser vide pour aucun texte dans l'image"
+                    />
+                  </label>
+
+                  <label className="field">
+                    <span>Notes</span>
+                    <textarea rows={4} value={brief.notes} onChange={(event) => updateBrief("notes", event.target.value)} />
+                  </label>
+                </div>
+
+                <div className="side-stack">
+                  <div className="panel compact-panel">
+                    <span className="eyebrow">Format</span>
+                    <h2>Cadre de sortie</h2>
+                    <div className="field-grid field-grid--three">
+                      <label className="field">
+                        <span>Largeur</span>
+                        <input type="number" value={1080} readOnly />
+                      </label>
+                      <label className="field">
+                        <span>Hauteur</span>
+                        <input type="number" value={1350} readOnly />
+                      </label>
+                      <label className="field">
+                        <span>Ratio</span>
+                        <input value="4:5" readOnly />
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="panel compact-panel reference-panel">
+                    <span className="eyebrow">Référence</span>
+                    <h2>Image de référence</h2>
+                    <div className="reference-box">
+                      <FileImage size={28} />
+                      <div>
+                        <strong>{referenceName || "Aucune image"}</strong>
+                        <span>{referenceName ? "Référence attachée au brief" : "PNG, JPG ou WebP"}</span>
+                      </div>
+                      <button type="button" className="button button--soft" onClick={() => referenceInput.current?.click()}>
+                        Choisir…
+                      </button>
+                      <input
+                        ref={referenceInput}
+                        type="file"
+                        accept=".png,.jpg,.jpeg,.webp"
+                        hidden
+                        onChange={(event) => void uploadReference(event)}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <details className="panel advanced-panel">
+                <summary>
+                  <div>
+                    <span className="eyebrow">Direction créative</span>
+                    <strong>Paramètres avancés</strong>
+                  </div>
+                  <ChevronRight size={20} />
+                </summary>
+                <div className="advanced-grid">
+                  {advancedFields.map(([key, label]) => (
+                    <label className="field" key={key}>
+                      <span>{label}</span>
+                      <input
+                        value={String(brief[key] ?? "")}
+                        onChange={(event) => updateBrief(key, event.target.value as never)}
+                      />
+                    </label>
+                  ))}
+                </div>
+              </details>
+
+            </fieldset>
+            {currentProject.status !== "Archivé" && <div className="sticky-actions">
+              <span className="draft-status" role="status">
+                {draftState === "error" ? "Brouillon à vérifier" :
+                  draftState === "saving" ? "Enregistrement…" :
+                  dirty ? "Modifications en attente" : "Brouillon enregistré"}
+              </span>
+              <button type="button" className="button button--ghost" onClick={() => void saveBrief()} disabled={busy}>
+                Enregistrer le brouillon
+              </button>
+              <button type="button" className="button button--primary" onClick={() => void preparePrompt()} disabled={busy}>
+                <WandSparkles size={18} /> Préparer pour Studio Visuel
+              </button>
+            </div>}
+          </>
+        ) : null}
+
+        {view === "prompt" && currentProject ? (
+          <>
+            <PageTitle
+              eyebrow="Étape 2"
+              title="Préparation Studio Visuel"
+              subtitle="Le prompt de lancement est prêt. Copiez-le dans l’agent Studio Visuel."
+            />
+            <div className="prompt-layout">
+              <div className="panel prompt-panel">
+                <div className="panel-head">
+                  <div>
+                    <span className="eyebrow">Prompt à copier</span>
+                    <h2>Version {currentProject.version}</h2>
+                  </div>
+                  {currentProject.prompt_hash ? (
+                    <span className="hash-pill" title={currentProject.prompt_hash}>SHA-256</span>
+                  ) : null}
+                </div>
+                <pre className="prompt-preview">{currentProject.prompt_text}</pre>
+                <div className="prompt-actions">
+                  <button type="button" className="button button--soft" onClick={() => void copyPrompt(currentProject.prompt_text)}>
+                    <Clipboard size={17} /> Copier le prompt
+                  </button>
+                  {bootstrap.settings.agent_url ? (
+                    <button type="button" className="button button--soft" onClick={() => window.open(bootstrap.settings.agent_url, "_blank", "noopener,noreferrer")}>
+                      <ExternalLink size={17} /> Ouvrir Studio Visuel
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="panel guide-panel">
+                <span className="eyebrow">Mode d’emploi</span>
+                <h2>Passage dans ChatGPT</h2>
+                <ol className="guide-list">
+                  <li><span>1</span><p>Copiez le prompt.</p></li>
+                  <li><span>2</span><p>Ouvrez Studio Visuel dans ChatGPT.</p></li>
+                  <li><span>3</span><p>Collez le prompt dans la conversation.</p></li>
+                  <li><span>4</span><p>Suivez les étapes proposées et validez-les une par une.</p></li>
+                  <li><span>5</span><p>Lorsque le résultat est terminé, revenez ici pour importer les fichiers.</p></li>
+                </ol>
+              </div>
+            </div>
+            <div className="sticky-actions sticky-actions--spread">
+              <button type="button" className="button button--ghost" onClick={() => setView("brief")}>
+                <ArrowLeft size={17} /> Retour au brief
+              </button>
+              <button type="button" className="button button--primary" onClick={() => void markResultReady()} disabled={busy || !currentProject.prompt_text}>
+                Résultat prêt — importer les fichiers <ChevronRight size={17} />
+              </button>
+            </div>
+          </>
+        ) : null}
+
+        {view === "validation" && currentProject ? (
+          <>
+            <PageTitle
+              eyebrow="Étape 3"
+              title="Validation du résultat"
+              subtitle="Importez les fichiers générés puis contrôlez le résultat avant validation."
+            />
+
+            {validation.artifacts.length || validation.issues.length ? (
+              <>
+                <div className="gallery-section">
+                  <div className="section-heading">
+                    <span className="eyebrow">Galerie</span>
+                    <h2>Aperçu des images</h2>
+                  </div>
+                  <div className="gallery-grid">
+                    {validation.artifacts.filter((item) => item.artifact_type === "image").map((artifact) => (
+                      <figure className="image-card" key={artifact.id}>
+                        <a href={artifact.preview_url} target="_blank" rel="noreferrer" aria-label={`Ouvrir ${artifact.filename} dans un nouvel onglet`}>
+                          <img src={artifact.preview_url} alt={artifact.filename} loading="lazy" decoding="async" />
+                        </a>
+                        <figcaption>{artifact.filename}</figcaption>
+                      </figure>
+                    ))}
+                    {!validation.artifacts.some((item) => item.artifact_type === "image") ? (
+                      <div className="empty-state"><ImageIcon size={28} /><strong>Aucune image disponible</strong></div>
                     ) : null}
                   </div>
                 </div>
-              </>
-            ) : null}
-
-            {view === "brief" && brief && currentProject ? (
-              <>
-                <PageTitle
-                  eyebrow="Création"
-                  title="Brief créatif"
-                  subtitle="Structurez précisément la demande avant le passage dans Studio Visuel."
-                />
-
-                <div className="format-banner">
-                  <div className="format-banner__icon"><ImageIcon size={22} /></div>
-                  <div>
-                    <strong>Instagram Feed</strong>
-                    <span>
-                      canal IA-Art • 1080 × 1350 • 4:5
-                    </span>
-                  </div>
-                  <span className="format-pill">{brief.post_image_count} visuel{brief.post_image_count > 1 ? "s" : ""}</span>
-                </div>
-
-                <div className="brief-grid">
-                  <div className="panel form-panel">
+                <div className="validation-grid">
+                  <div className="panel validation-list-panel">
                     <div className="panel-head panel-head--compact">
                       <div>
-                        <span className="eyebrow">Essentiel</span>
-                        <h2>Demande</h2>
+                        <span className="eyebrow">Contrôles</span>
+                        <h2>Rapport</h2>
                       </div>
+                      <span className={validation.automatic_checks_passed ? "check-pill check-pill--ok" : "check-pill check-pill--error"}>
+                        {validation.automatic_checks_passed ? <Check size={15} /> : <X size={15} />}
+                        {validation.automatic_checks_passed ? "Conforme" : "À corriger"}
+                      </span>
                     </div>
-
-                    <div className="field-grid field-grid--two">
-                      <label className="field">
-                        <span>Sortie *</span>
-                        <input value="Instagram Feed" readOnly />
-                      </label>
-                      <label className="field">
-                        <span>Nom du projet *</span>
-                        <input
-                          value={brief.title}
-                          onChange={(event) => updateBrief("title", event.target.value)}
-                        />
-                      </label>
-                      <label className="field">
-                        <span>Collection / campagne</span>
-                        <input
-                          list="collection-list"
-                          value={brief.collection}
-                          onChange={(event) => updateBrief("collection", event.target.value)}
-                        />
-                        <datalist id="collection-list">
-                          {bootstrap.collections.map((item) => (
-                            <option value={item.value} key={item.id} />
-                          ))}
-                        </datalist>
-                        {collectionHint.length ? (
-                          <small className="field-warning">Proche : {collectionHint.join(", ")}</small>
-                        ) : null}
-                      </label>
-                      <label className="field">
-                        <span>Style</span>
-                        <input
-                          list="style-list"
-                          value={brief.style}
-                          onChange={(event) => updateBrief("style", event.target.value)}
-                        />
-                        <datalist id="style-list">
-                          {bootstrap.styles.map((style) => <option value={style} key={style} />)}
-                        </datalist>
-                      </label>
-                    </div>
-
-                    <label className="field">
-                      <span>Idée / demande *</span>
-                      <textarea
-                        rows={6}
-                        value={brief.raw_idea}
-                        onChange={(event) => updateBrief("raw_idea", event.target.value)}
-                        placeholder="Décrivez le visuel à créer, son objectif et le résultat attendu…"
-                      />
-                    </label>
-
-                    <div className="field-grid field-grid--two">
-                      <label className="field">
-                        <span>Audience</span>
-                        <input value={brief.audience} onChange={(event) => updateBrief("audience", event.target.value)} />
-                      </label>
-                      <div className="field">
-                        <span>Visuels dans le post</span>
-                        <div className="image-count-control">
-                          <button
-                            type="button"
-                            onClick={() => updateBrief("post_image_count", Math.max(1, brief.post_image_count - 1))}
-                            disabled={brief.post_image_count <= 1}
-                          ><Minus size={18} /></button>
-                          <strong>{brief.post_image_count}</strong>
-                          <button
-                            type="button"
-                            onClick={() => updateBrief("post_image_count", Math.min(10, brief.post_image_count + 1))}
-                            disabled={brief.post_image_count >= 10}
-                          ><Plus size={18} /></button>
-                          <span>image(s)</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <label className="field">
-                      <span>Texte dans l’image</span>
-                      <input
-                        value={brief.text_overlay}
-                        onChange={(event) => updateBrief("text_overlay", event.target.value)}
-                        placeholder="Laisser vide pour aucun texte dans l'image"
-                      />
-                    </label>
-
-                    <label className="field">
-                      <span>Notes</span>
-                      <textarea rows={4} value={brief.notes} onChange={(event) => updateBrief("notes", event.target.value)} />
-                    </label>
-                  </div>
-
-                  <div className="side-stack">
-                    <div className="panel compact-panel">
-                      <span className="eyebrow">Format</span>
-                      <h2>Cadre de sortie</h2>
-                      <div className="field-grid field-grid--three">
-                        <label className="field">
-                          <span>Largeur</span>
-                          <input type="number" value={1080} readOnly />
-                        </label>
-                        <label className="field">
-                          <span>Hauteur</span>
-                          <input type="number" value={1350} readOnly />
-                        </label>
-                        <label className="field">
-                          <span>Ratio</span>
-                          <input value="4:5" readOnly />
-                        </label>
-                      </div>
-                    </div>
-
-                    <div className="panel compact-panel reference-panel">
-                      <span className="eyebrow">Référence</span>
-                      <h2>Image de référence</h2>
-                      <div className="reference-box">
-                        <FileImage size={28} />
-                        <div>
-                          <strong>{referenceName || "Aucune image"}</strong>
-                          <span>{referenceName ? "Référence attachée au brief" : "PNG, JPG ou WebP"}</span>
-                        </div>
-                        <button type="button" className="button button--soft" onClick={() => referenceInput.current?.click()}>
-                          Choisir…
-                        </button>
-                        <input
-                          ref={referenceInput}
-                          type="file"
-                          accept=".png,.jpg,.jpeg,.webp"
-                          hidden
-                          onChange={(event) => void uploadReference(event)}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <details className="panel advanced-panel">
-                  <summary>
-                    <div>
-                      <span className="eyebrow">Direction créative</span>
-                      <strong>Paramètres avancés</strong>
-                    </div>
-                    <ChevronRight size={20} />
-                  </summary>
-                  <div className="advanced-grid">
-                    {advancedFields.map(([key, label]) => (
-                      <label className="field" key={key}>
-                        <span>{label}</span>
-                        <input
-                          value={String(brief[key] ?? "")}
-                          onChange={(event) => updateBrief(key, event.target.value as never)}
-                        />
-                      </label>
-                    ))}
-                  </div>
-                </details>
-
-                <div className="sticky-actions">
-                  <button type="button" className="button button--ghost" onClick={() => void saveBrief()} disabled={busy}>
-                    Enregistrer le brouillon
-                  </button>
-                  <button type="button" className="button button--primary" onClick={() => void preparePrompt()} disabled={busy}>
-                    <WandSparkles size={18} /> Préparer pour Studio Visuel
-                  </button>
-                </div>
-              </>
-            ) : null}
-
-            {view === "prompt" && currentProject ? (
-              <>
-                <PageTitle
-                  eyebrow="Étape 2"
-                  title="Préparation Studio Visuel"
-                  subtitle="Le prompt de lancement est prêt. Copiez-le dans l’agent Studio Visuel."
-                />
-                <div className="prompt-layout">
-                  <div className="panel prompt-panel">
-                    <div className="panel-head">
-                      <div>
-                        <span className="eyebrow">Prompt à copier</span>
-                        <h2>Version {currentProject.version}</h2>
-                      </div>
-                      {currentProject.prompt_hash ? (
-                        <span className="hash-pill" title={currentProject.prompt_hash}>SHA-256</span>
+                    <div className="validation-lines">
+                      {validation.automatic_checks_passed ? (
+                        <div className="validation-line validation-line--ok"><Check size={16} /> Contrôles automatiques conformes.</div>
                       ) : null}
-                    </div>
-                    <pre className="prompt-preview">{currentProject.prompt_text}</pre>
-                    <div className="prompt-actions">
-                      <button type="button" className="button button--soft" onClick={() => {
-                        void navigator.clipboard.writeText(currentProject.prompt_text);
-                        showToast("success", "Prompt copié.");
-                      }}>
-                        <Clipboard size={17} /> Copier le prompt
-                      </button>
-                      {bootstrap.settings.agent_url ? (
-                        <button type="button" className="button button--soft" onClick={() => window.open(bootstrap.settings.agent_url, "_blank", "noopener,noreferrer")}>
-                          <ExternalLink size={17} /> Ouvrir Studio Visuel
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-
-                  <div className="panel guide-panel">
-                    <span className="eyebrow">Mode d’emploi</span>
-                    <h2>Passage dans ChatGPT</h2>
-                    <ol className="guide-list">
-                      <li><span>1</span><p>Copiez le prompt.</p></li>
-                      <li><span>2</span><p>Ouvrez Studio Visuel dans ChatGPT.</p></li>
-                      <li><span>3</span><p>Collez le prompt dans la conversation.</p></li>
-                      <li><span>4</span><p>Suivez les étapes proposées et validez-les une par une.</p></li>
-                      <li><span>5</span><p>Lorsque le résultat est terminé, revenez ici pour importer les fichiers.</p></li>
-                    </ol>
-                  </div>
-                </div>
-                <div className="sticky-actions sticky-actions--spread">
-                  <button type="button" className="button button--ghost" onClick={() => setView("brief")}>
-                    <ArrowLeft size={17} /> Retour au brief
-                  </button>
-                  <button type="button" className="button button--primary" onClick={() => void markResultReady()} disabled={busy || !currentProject.prompt_text}>
-                    Résultat prêt — importer les fichiers <ChevronRight size={17} />
-                  </button>
-                </div>
-              </>
-            ) : null}
-
-            {view === "validation" && currentProject ? (
-              <>
-                <PageTitle
-                  eyebrow="Étape 3"
-                  title="Validation du résultat"
-                  subtitle="Importez les fichiers générés puis contrôlez le résultat avant validation."
-                />
-
-                <div
-                  className="drop-zone"
-                  onDragOver={(event: DragEvent<HTMLDivElement>) => event.preventDefault()}
-                  onDrop={(event: DragEvent<HTMLDivElement>) => {
-                    event.preventDefault();
-                    void importFiles(Array.from(event.dataTransfer.files));
-                  }}
-                >
-                  <div className="drop-zone__icon"><Upload size={28} /></div>
-                  <div>
-                    <strong>Déposez ici les fichiers générés</strong>
-                    <span>PNG, JPG, WebP, Markdown, TXT et JSON</span>
-                  </div>
-                  <div className="drop-zone__actions">
-                    <button type="button" className="button button--soft" onClick={() => fileInput.current?.click()}>
-                      Choisir des fichiers…
-                    </button>
-                    <button type="button" className="button button--soft" onClick={() => folderInput.current?.click()}>
-                      Choisir un dossier…
-                    </button>
-                  </div>
-                  <input
-                    ref={fileInput}
-                    type="file"
-                    multiple
-                    accept=".png,.jpg,.jpeg,.webp,.md,.txt,.json"
-                    hidden
-                    onChange={(event) => {
-                      void importFiles(Array.from(event.target.files ?? []));
-                      event.target.value = "";
-                    }}
-                  />
-                  <input
-                    ref={folderInput}
-                    type="file"
-                    multiple
-                    hidden
-                    onChange={(event) => {
-                      void importFiles(Array.from(event.target.files ?? []));
-                      event.target.value = "";
-                    }}
-                  />
-                </div>
-
-                {validation.artifacts.length || validation.issues.length ? (
-                  <>
-                    <div className="validation-grid">
-                      <div className="panel validation-list-panel">
-                        <div className="panel-head panel-head--compact">
-                          <div>
-                            <span className="eyebrow">Contrôles</span>
-                            <h2>Rapport</h2>
-                          </div>
-                          <span className={validation.automatic_checks_passed ? "check-pill check-pill--ok" : "check-pill check-pill--error"}>
-                            {validation.automatic_checks_passed ? <Check size={15} /> : <X size={15} />}
-                            {validation.automatic_checks_passed ? "Conforme" : "À corriger"}
-                          </span>
+                      {validation.issues.map((issue, index) => (
+                        <div className={`validation-line ${issue.blocking ? "validation-line--error" : "validation-line--warning"}`} key={`${issue.code}-${index}`}>
+                          {issue.blocking ? <X size={16} /> : <span>!</span>}
+                          {issue.message}
                         </div>
-                        <div className="validation-lines">
-                          {validation.automatic_checks_passed ? (
-                            <div className="validation-line validation-line--ok"><Check size={16} /> Contrôles automatiques conformes.</div>
-                          ) : null}
-                          {validation.issues.map((issue, index) => (
-                            <div className={`validation-line ${issue.blocking ? "validation-line--error" : "validation-line--warning"}`} key={`${issue.code}-${index}`}>
-                              {issue.blocking ? <X size={16} /> : <span>!</span>}
-                              {issue.message}
-                            </div>
-                          ))}
-                          {validation.artifacts.map((artifact) => (
-                            <div className="artifact-line" key={artifact.id}>
-                              {artifact.artifact_type === "image" ? <FileImage size={16} /> : <FileArchive size={16} />}
-                              <span>{artifact.filename}</span>
-                              {artifact.width && artifact.height ? <small>{artifact.width} × {artifact.height}</small> : null}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="panel approval-panel">
-                        <span className="eyebrow">Validation humaine</span>
-                        <h2>Décision finale</h2>
-                        <p>La validation reste volontairement explicite avant export ou envoi n8n.</p>
-                        <label className={`approval-toggle ${approved ? "approval-toggle--checked" : ""}`}>
-                          <input
-                            type="checkbox"
-                            checked={approved}
-                            onChange={(event) => void approveResult(event.target.checked)}
-                          />
-                          <span className="approval-check">{approved ? <Check size={18} /> : null}</span>
-                          <strong>Je valide ce résultat</strong>
-                        </label>
-                      </div>
-                    </div>
-
-                    <div className="gallery-section">
-                      <div className="section-heading">
-                        <span className="eyebrow">Galerie</span>
-                        <h2>Aperçu des images</h2>
-                      </div>
-                      <div className="gallery-grid">
-                        {validation.artifacts.filter((item) => item.artifact_type === "image").map((artifact) => (
-                          <motion.figure whileHover={{ y: -4 }} className="image-card" key={artifact.id}>
-                            <img src={artifact.preview_url} alt={artifact.filename} />
-                            <figcaption>{artifact.filename}</figcaption>
-                          </motion.figure>
-                        ))}
-                        {!validation.artifacts.some((item) => item.artifact_type === "image") ? (
-                          <div className="empty-state"><ImageIcon size={28} /><strong>Aucune image disponible</strong></div>
-                        ) : null}
-                      </div>
-                    </div>
-                  </>
-                ) : (
-                  <div className="empty-canvas">
-                    <ImageIcon size={34} />
-                    <strong>Aucun résultat importé</strong>
-                    <span>Déposez le paquet généré par IA-Art pour commencer le contrôle.</span>
-                  </div>
-                )}
-              </>
-            ) : null}
-
-            {view === "export" && currentProject ? (
-              <>
-                <PageTitle
-                  eyebrow="Étape 4"
-                  title="Export"
-                  subtitle="Exportez le résultat localement ou utilisez le webhook n8n existant."
-                />
-                <div className="export-grid">
-                  <div className="panel export-panel">
-                    <div className="export-hero">
-                      <div className="export-hero__icon"><Check size={26} /></div>
-                      <div>
-                        <span className="eyebrow">Projet validé</span>
-                        <h2>{currentProject.title}</h2>
-                        <p>Version {currentProject.version}</p>
-                      </div>
-                    </div>
-                    <div className="export-files">
+                      ))}
                       {validation.artifacts.map((artifact) => (
-                        <div key={artifact.id}>
-                          {artifact.artifact_type === "image" ? <FileImage size={17} /> : <FileArchive size={17} />}
+                        <div className="artifact-line" key={artifact.id}>
+                          {artifact.artifact_type === "image" ? <FileImage size={16} /> : <FileArchive size={16} />}
                           <span>{artifact.filename}</span>
+                          {artifact.width && artifact.height ? <small>{artifact.width} × {artifact.height}</small> : null}
                         </div>
                       ))}
                     </div>
                   </div>
 
-                  <div className="panel delivery-panel">
-                    <span className="eyebrow">Livraison</span>
-                    <h2>Destination</h2>
-                    <button type="button" className="delivery-action" onClick={() => void exportLocal()} disabled={busy || !approved}>
-                      <span className="delivery-action__icon"><Download size={21} /></span>
-                      <span><strong>Exporter localement</strong><small>Télécharger le paquet complet</small></span>
-                      <ChevronRight size={18} />
-                    </button>
-                    <button
-                      type="button"
-                      className="delivery-action"
-                      onClick={() => void submitWebhook()}
-                      disabled={busy || !approved || !bootstrap.settings.webhook_configured}
-                    >
-                      <span className="delivery-action__icon delivery-action__icon--n8n"><Send size={21} /></span>
-                      <span>
-                        <strong>Envoyer au webhook</strong>
-                        <small>{bootstrap.settings.webhook_configured ? "n8n configuré" : "Webhook non configuré"}</small>
-                      </span>
-                      <ChevronRight size={18} />
-                    </button>
+                  <div className="panel approval-panel">
+                    <span className="eyebrow">Validation humaine</span>
+                    <h2>Décision finale</h2>
+                    <p>La validation reste volontairement explicite avant export ou envoi n8n.</p>
+                    <label className={`approval-toggle ${approved ? "approval-toggle--checked" : ""}`}>
+                      <input
+                        type="checkbox"
+                        checked={approved}
+                        disabled={busy || !validation.automatic_checks_passed || currentProject.status === "Archivé"}
+                        onChange={(event) => void approveResult(event.target.checked)}
+                      />
+                      <strong>Je valide ce résultat</strong>
+                    </label>
                   </div>
                 </div>
 
-                {submission ? (
-                  <div className={`submission-result ${submission.status === "success" ? "submission-result--ok" : "submission-result--error"}`}>
-                    <strong>{submission.message}</strong>
-                    {submission.execution_id ? <span>Exécution distante : {submission.execution_id}</span> : null}
-                    {submission.remote_url ? <a href={submission.remote_url} target="_blank" rel="noreferrer">{submission.remote_url}</a> : null}
-                    {submission.unknown ? <span>Le statut distant est inconnu.</span> : null}
+              </>
+            ) : currentProject.status === "Archivé" ? (
+              <div className="empty-canvas"><strong>Aucun résultat importé</strong></div>
+            ) : null}
+            {currentProject.status !== "Archivé" && <div
+              className="drop-zone"
+              onDragOver={(event: DragEvent<HTMLDivElement>) => event.preventDefault()}
+              onDrop={(event: DragEvent<HTMLDivElement>) => {
+                event.preventDefault();
+                void importFiles(Array.from(event.dataTransfer.files));
+              }}
+            >
+              <div className="drop-zone__icon"><Upload size={28} /></div>
+              <div>
+                <strong>{validation.artifacts.length ? "Importer un nouveau paquet" : "Déposez ici les fichiers générés"}</strong>
+                <span>PNG, JPG, WebP, Markdown, TXT et JSON</span>
+              </div>
+              <div className="drop-zone__actions">
+                <button type="button" className="button button--soft" onClick={() => fileInput.current?.click()}>
+                  Choisir des fichiers…
+                </button>
+                <button type="button" className="button button--soft" onClick={() => folderInput.current?.click()}>
+                  Choisir un dossier…
+                </button>
+              </div>
+              <input
+                ref={fileInput}
+                type="file"
+                multiple
+                accept=".png,.jpg,.jpeg,.webp,.md,.txt,.json"
+                hidden
+                onChange={(event) => {
+                  void importFiles(Array.from(event.target.files ?? []));
+                  event.target.value = "";
+                }}
+              />
+              <input
+                ref={folderInput}
+                type="file"
+                multiple
+                hidden
+                onChange={(event) => {
+                  void importFiles(Array.from(event.target.files ?? []));
+                  event.target.value = "";
+                }}
+              />
+            </div>}
+
+          </>
+        ) : null}
+
+        {view === "export" && currentProject ? (
+          <>
+            <PageTitle
+              eyebrow="Étape 4"
+              title="Export"
+              subtitle="Exportez le résultat localement ou utilisez le webhook n8n existant."
+            />
+            <div className="export-grid">
+              <div className="panel export-panel">
+                <div className="export-hero">
+                  <div className="export-hero__icon"><Check size={26} /></div>
+                  <div>
+                    <span className="eyebrow">Projet validé</span>
+                    <h2>{currentProject.title}</h2>
+                    <p>Version {currentProject.version}</p>
+                  </div>
+                </div>
+                <div className="export-files">
+                  {validation.artifacts.map((artifact) => (
+                    <div key={artifact.id}>
+                      {artifact.artifact_type === "image" ? <FileImage size={17} /> : <FileArchive size={17} />}
+                      <span>{artifact.filename}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="panel delivery-panel">
+                <span className="eyebrow">Livraison</span>
+                <h2>Destination</h2>
+                <button type="button" className="delivery-action" onClick={() => void exportLocal()} disabled={busy || !approved}>
+                  <span className="delivery-action__icon"><Download size={21} /></span>
+                  <span><strong>Exporter localement</strong><small>Télécharger le paquet complet</small></span>
+                  <ChevronRight size={18} />
+                </button>
+                <button
+                  type="button"
+                  className="delivery-action"
+                  onClick={() => void submitWebhook()}
+                  disabled={busy || !approved || !bootstrap.settings.webhook_configured}
+                >
+                  <span className="delivery-action__icon delivery-action__icon--n8n"><Send size={21} /></span>
+                  <span>
+                    <strong>Envoyer au webhook</strong>
+                    <small>{bootstrap.settings.preview ? "Désactivé en préproduction" : bootstrap.settings.webhook_configured ? "n8n configuré" : "Webhook non configuré"}</small>
+                  </span>
+                  <ChevronRight size={18} />
+                </button>
+              </div>
+            </div>
+
+            {submission ? (
+              <div className={`submission-result ${submission.status === "success" ? "submission-result--ok" : "submission-result--error"}`}>
+                <strong>{submission.message}</strong>
+                {submission.execution_id ? <span>Exécution distante : {submission.execution_id}</span> : null}
+                {submission.remote_url ? <a href={submission.remote_url} target="_blank" rel="noreferrer">{submission.remote_url}</a> : null}
+                {submission.unknown ? <span>Le statut distant est inconnu.</span> : null}
+              </div>
+            ) : null}
+          </>
+        ) : null}
+
+        {view === "settings" ? (
+          <>
+            <PageTitle
+              eyebrow="Administration"
+              title="Paramètres"
+              subtitle="Gérez le stockage local et la connexion n8n sans modifier le fichier .env."
+            />
+            <div className="settings-wrap">
+              <div className="panel settings-card">
+                <div className="settings-icon"><FolderOpen size={26} /></div>
+                <div className="settings-copy">
+                  <span className="eyebrow">Stockage local</span>
+                  <h2>Dossier des projets</h2>
+                  <p>Emplacement utilisé par IA Art Studio Pro pour conserver les projets et leurs fichiers.</p>
+                </div>
+                <div className="settings-field">
+                  <input value={settingsDir} readOnly />
+                  <button type="button" className="button button--soft" onClick={() => void browseStorage(settingsDir)}>
+                    <Folder size={17} /> Choisir…
+                  </button>
+                </div>
+                <div className="settings-hint">
+                  Les données restent dans le volume Docker monté sous {bootstrap.settings.storage_root}.
+                </div>
+              </div>
+
+              <div className="panel settings-card settings-card--admin">
+                <div className="settings-icon settings-icon--cyan"><PlugZap size={26} /></div>
+                <div className="settings-copy">
+                  <span className="eyebrow">Automatisation</span>
+                  <h2>Connexion n8n → Notion</h2>
+                  <p>IA Art Studio Pro envoie ici le paquet Instagram. Les flux suivants démarrent ensuite depuis Notion.</p>
+                </div>
+                <span className={`settings-status ${bootstrap.settings.webhook_configured ? "settings-status--ok" : "settings-status--off"}`}>
+                  <span />
+                  {bootstrap.settings.webhook_configured ? "Webhook configuré" : "Webhook non configuré"}
+                </span>
+
+                <div className="settings-form-grid">
+                  <label className="field">
+                    <span><Link2 size={13} /> URL du webhook n8n</span>
+                    <input
+                      type="url"
+                      value={webhookUrl}
+                      onChange={(event) => setWebhookUrl(event.target.value)}
+                      placeholder="http://192.168.x.x:5678/webhook/ia-art-import-notion-hub"
+                      autoComplete="url"
+                    />
+                  </label>
+                  <label className="field">
+                    <span><KeyRound size={13} /> Nom du header d’authentification</span>
+                    <input
+                      value={authHeaderName}
+                      onChange={(event) => setAuthHeaderName(event.target.value)}
+                      placeholder="X-Visual-AI-Token"
+                      autoComplete="off"
+                    />
+                  </label>
+                  <label className="field">
+                    <span><KeyRound size={13} /> Secret du webhook</span>
+                    <input
+                      type="password"
+                      value={webhookSecret}
+                      onChange={(event) => setWebhookSecret(event.target.value)}
+                      placeholder={webhookSecretConfigured ? "Laisser vide pour conserver le secret" : "Saisir le secret n8n"}
+                      autoComplete="new-password"
+                    />
+                    <small className="settings-field-note">
+                      {webhookSecret ? "Nouveau secret prêt à être enregistré." : webhookSecretConfigured ? "Un secret est déjà enregistré. Il n’est jamais affiché." : "Aucun secret enregistré."}
+                    </small>
+                  </label>
+                  <label className="field">
+                    <span><Timer size={13} /> Délai maximal (secondes)</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={300}
+                      step={1}
+                      value={timeoutSeconds}
+                      onChange={(event) => setTimeoutSeconds(Number(event.target.value))}
+                    />
+                  </label>
+                </div>
+
+                {connectionTest ? (
+                  <div className={`submission-result ${connectionTest.status === "success" ? "submission-result--ok" : "submission-result--error"}`}>
+                    <strong>{connectionTest.status === "success" ? "Connexion n8n opérationnelle" : "Connexion n8n en échec"}</strong>
+                    <span>{connectionTest.message}</span>
+                    {connectionTest.http_status ? <span>HTTP {connectionTest.http_status}</span> : null}
                   </div>
                 ) : null}
-              </>
-            ) : null}
 
-            {view === "settings" ? (
-              <>
-                <PageTitle
-                  eyebrow="Administration"
-                  title="Paramètres"
-                  subtitle="Gérez le stockage local et la connexion n8n sans modifier le fichier .env."
-                />
-                <div className="settings-wrap">
-                  <div className="panel settings-card">
-                    <div className="settings-icon"><FolderOpen size={26} /></div>
-                    <div className="settings-copy">
-                      <span className="eyebrow">Stockage local</span>
-                      <h2>Dossier des projets</h2>
-                      <p>Emplacement utilisé par IA Art Studio Pro pour conserver les projets et leurs fichiers.</p>
-                    </div>
-                    <div className="settings-field">
-                      <input value={settingsDir} readOnly />
-                      <button type="button" className="button button--soft" onClick={() => void browseStorage(settingsDir)}>
-                        <Folder size={17} /> Choisir…
-                      </button>
-                    </div>
-                    <div className="settings-hint">
-                      Les données restent dans le volume Docker monté sous {bootstrap.settings.storage_root}.
-                    </div>
-                  </div>
-
-                  <div className="panel settings-card settings-card--admin">
-                    <div className="settings-icon settings-icon--cyan"><PlugZap size={26} /></div>
-                    <div className="settings-copy">
-                      <span className="eyebrow">Automatisation</span>
-                      <h2>Connexion n8n → Notion</h2>
-                      <p>IA Art Studio Pro envoie ici le paquet Instagram. Les flux suivants démarrent ensuite depuis Notion.</p>
-                    </div>
-                    <span className={`settings-status ${bootstrap.settings.webhook_configured ? "settings-status--ok" : "settings-status--off"}`}>
-                      <span />
-                      {bootstrap.settings.webhook_configured ? "Webhook configuré" : "Webhook non configuré"}
-                    </span>
-
-                    <div className="settings-form-grid">
-                      <label className="field">
-                        <span><Link2 size={13} /> URL du webhook n8n</span>
-                        <input
-                          type="url"
-                          value={webhookUrl}
-                          onChange={(event) => setWebhookUrl(event.target.value)}
-                          placeholder="http://192.168.x.x:5678/webhook/ia-art-import-notion-hub"
-                          autoComplete="url"
-                        />
-                      </label>
-                      <label className="field">
-                        <span><KeyRound size={13} /> Nom du header d’authentification</span>
-                        <input
-                          value={authHeaderName}
-                          onChange={(event) => setAuthHeaderName(event.target.value)}
-                          placeholder="X-Visual-AI-Token"
-                          autoComplete="off"
-                        />
-                      </label>
-                      <label className="field">
-                        <span><KeyRound size={13} /> Secret du webhook</span>
-                        <input
-                          type="password"
-                          value={webhookSecret}
-                          onChange={(event) => setWebhookSecret(event.target.value)}
-                          placeholder={webhookSecretConfigured ? "Laisser vide pour conserver le secret" : "Saisir le secret n8n"}
-                          autoComplete="new-password"
-                        />
-                        <small className="settings-field-note">
-                          {webhookSecret ? "Nouveau secret prêt à être enregistré." : webhookSecretConfigured ? "Un secret est déjà enregistré. Il n’est jamais affiché." : "Aucun secret enregistré."}
-                        </small>
-                      </label>
-                      <label className="field">
-                        <span><Timer size={13} /> Délai maximal (secondes)</span>
-                        <input
-                          type="number"
-                          min={1}
-                          max={300}
-                          step={1}
-                          value={timeoutSeconds}
-                          onChange={(event) => setTimeoutSeconds(Number(event.target.value))}
-                        />
-                      </label>
-                    </div>
-
-                    {connectionTest ? (
-                      <div className={`submission-result ${connectionTest.status === "success" ? "submission-result--ok" : "submission-result--error"}`}>
-                        <strong>{connectionTest.status === "success" ? "Connexion n8n opérationnelle" : "Connexion n8n en échec"}</strong>
-                        <span>{connectionTest.message}</span>
-                        {connectionTest.http_status ? <span>HTTP {connectionTest.http_status}</span> : null}
-                      </div>
-                    ) : null}
-
-                    <div className="settings-hint">
-                      Enregistrez les valeurs avant de lancer le test. Elles sont conservées dans le volume de l’application, pas dans le fichier .env.
-                    </div>
-                    <div className="settings-actions settings-actions--inline">
-                      <button type="button" className="button button--soft" onClick={() => void testWebhook()} disabled={busy || !bootstrap.settings.webhook_configured}>
-                        <PlugZap size={17} /> Tester la connexion
-                      </button>
-                      <button type="button" className="button button--primary" onClick={() => void saveSettings()} disabled={busy}>
-                        Enregistrer la configuration
-                      </button>
-                    </div>
-                  </div>
-
+                <div className="settings-hint">
+                  Enregistrez les valeurs avant de lancer le test. Elles sont conservées dans le volume de l’application, pas dans le fichier .env.
                 </div>
-              </>
-            ) : null}
-          </motion.section>
-        </AnimatePresence>
+                <div className="settings-actions settings-actions--inline">
+                  <button type="button" className="button button--soft" onClick={() => void testWebhook()} disabled={busy || !bootstrap.settings.webhook_configured}>
+                    <PlugZap size={17} /> Tester la connexion
+                  </button>
+                  <button type="button" className="button button--primary" onClick={() => void saveSettings()} disabled={busy || bootstrap.settings.preview}>
+                    Enregistrer la configuration
+                  </button>
+                </div>
+              </div>
+
+            </div>
+          </>
+        ) : null}
+        </section>
       </main>
 
       {busy ? <div className="busy-indicator"><span /><small>Traitement…</small></div> : null}
 
-      <AnimatePresence>
-        {toast ? (
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 10 }}
-            className={`toast toast--${toast.tone}`}
-          >
-            {toast.message}
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
+      {toast && (
+        <div role={toast.tone === "error" ? "alert" : "status"} className={`toast toast--${toast.tone}`}>
+          {toast.message}
+        </div>
+      )}
 
       <ConfirmModal state={confirm} onClose={() => setConfirm(null)} />
       <StorageModal
