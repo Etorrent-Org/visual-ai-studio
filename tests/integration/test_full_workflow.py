@@ -53,7 +53,6 @@ def test_complete_local_workflow_with_fake_webhook(
 
     artifact_service = ArtifactService(
         ArtifactRepository(database),
-        projects,
         tmp_path / "projects",
     )
 

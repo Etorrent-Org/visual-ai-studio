@@ -24,3 +24,5 @@ data/
 
 *.bak
 *.tmp
+web/*.tsbuildinfo
+artifacts/

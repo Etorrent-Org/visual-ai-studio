@@ -92,7 +92,6 @@ def build_application(data_dir: Path | None = None) -> ApplicationContext:
     project_service.seed_catalog()
     artifact_service = ArtifactService(
         artifacts,
-        projects,
         settings.projects_dir,
         settings.max_file_size_mb,
     )
