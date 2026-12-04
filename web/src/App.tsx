@@ -5,6 +5,7 @@ import {
   Clipboard,
   Copy,
   Download,
+  FilePenLine,
   ExternalLink,
   FileArchive,
   FileImage,
@@ -30,11 +31,13 @@ import {
   type ChangeEvent,
   type DragEvent,
   type ReactNode,
+  useCallback,
   useEffect,
   useRef,
   useState,
 } from "react";
 import { ApiError, api } from "./api";
+import { LIFE_EDITOR_LIMIT, LifeEditorDialog } from "./LifeEditorDialog";
 import { ProjectLibrary } from "./ProjectLibrary";
 import { ConfirmModal, StorageModal, type ConfirmState } from "./WorkspaceDialogs";
 import type {
@@ -162,6 +165,7 @@ function WorkflowRail({ view, project, busy, onStep }: {
 export default function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapData | null>(null);
   const [bootstrapError, setBootstrapError] = useState("");
+  const [lifeEditorOpen, setLifeEditorOpen] = useState(false);
   const [draftState, setDraftState] = useState<"saved" | "pending" | "saving" | "error">("saved");
   const savedBrief = useRef("");
   const draftRequest = useRef<Promise<Project> | null>(null);
@@ -409,13 +413,15 @@ export default function App() {
     }
   };
 
-  const updateBrief = <K extends keyof Brief>(key: K, value: Brief[K]) => {
+  const updateBrief = useCallback(<K extends keyof Brief>(key: K, value: Brief[K]) => {
     setDraftState("pending");
-    setBrief((current) => {
-      if (!current) return current;
-      return { ...current, [key]: value } as Brief;
-    });
-  };
+    setBrief((previous) => previous ? { ...previous, [key]: value } : previous);
+  }, []);
+
+  const applyLifeEditor = useCallback((markdown: string) => {
+    updateBrief("raw_idea", markdown);
+    setLifeEditorOpen(false);
+  }, [updateBrief]);
 
   const similarCollectionDialog = (
     error: ApiError,
@@ -807,6 +813,22 @@ export default function App() {
                       placeholder="Décrivez le visuel à créer, son objectif et le résultat attendu…"
                     />
                   </label>
+
+                  {bootstrap.settings.life_editor_url && currentProject.status !== "Archivé" && (
+                    <div className="life-editor-entry">
+                      <button
+                        type="button"
+                        className="button button--soft"
+                        onClick={() => setLifeEditorOpen(true)}
+                        disabled={brief.raw_idea.length > LIFE_EDITOR_LIMIT}
+                      >
+                        <FilePenLine size={17} /> Modifier dans Life Editor
+                      </button>
+                      {brief.raw_idea.length > LIFE_EDITOR_LIMIT && (
+                        <small>Life Editor accepte jusqu’à 12 000 caractères.</small>
+                      )}
+                    </div>
+                  )}
 
                   <div className="field-grid field-grid--two">
                     <label className="field">
@@ -1292,6 +1314,16 @@ export default function App() {
         </div>
       )}
 
+      {lifeEditorOpen && view === "brief" && brief && currentProject && bootstrap.settings.life_editor_url && (
+        <LifeEditorDialog
+          url={bootstrap.settings.life_editor_url}
+          projectId={currentProject.id}
+          title={brief.title || currentProject.title}
+          markdown={brief.raw_idea}
+          onApply={applyLifeEditor}
+          onClose={() => setLifeEditorOpen(false)}
+        />
+      )}
       <ConfirmModal state={confirm} onClose={() => setConfirm(null)} />
       <StorageModal
         listing={storage}

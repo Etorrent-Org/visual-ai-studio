@@ -35,10 +35,11 @@ function IconButton({
   );
 }
 
-function Modal({ children, onClose, wide }: {
+export function Modal({ children, onClose, wide, className }: {
   children: ReactNode;
   onClose: () => void;
   wide?: boolean;
+  className?: string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -49,7 +50,7 @@ function Modal({ children, onClose, wide }: {
   return (
     <dialog
       ref={dialog}
-      className={`modal ${wide ? "modal--folder" : ""}`}
+      className={`modal ${wide ? "modal--folder" : ""} ${className ?? ""}`}
       aria-labelledby="modal-heading"
       onCancel={(event) => {
         event.preventDefault();

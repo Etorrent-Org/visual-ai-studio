@@ -246,3 +246,16 @@ def test_archived_project_can_be_restored_with_its_result(tmp_path: Path) -> Non
     assert restored["status"] == "Brief"
     assert restored["archived_at"] is None
     assert client.get(f"{prefix}/validation").json() == first
+
+
+def test_life_editor_url_requires_an_explicit_configuration(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("VISUAL_AI_LIFE_EDITOR_URL", raising=False)
+    assert _client(tmp_path).get("/api/bootstrap").json()["settings"]["life_editor_url"] == ""
+
+    monkeypatch.setenv("VISUAL_AI_LIFE_EDITOR_URL", "https://editor.example.test/")
+    assert _client(tmp_path).get("/api/bootstrap").json()["settings"]["life_editor_url"] == (
+        "https://editor.example.test/"
+    )
+
+    monkeypatch.setenv("VISUAL_AI_PREVIEW", "1")
+    assert _client(tmp_path).get("/api/bootstrap").json()["settings"]["life_editor_url"] == ""

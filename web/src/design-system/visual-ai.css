@@ -317,3 +317,25 @@ body:has(.app-shell.et-root) {
 }
 .et-root .gallery-section + .validation-grid,
 .et-root .validation-grid + .drop-zone { margin-top: 20px; }
+.et-root .life-editor-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+  color: var(--muted);
+}
+.et-root .life-editor-dialog { width: min(1050px, 100%); }
+.et-root .life-editor-help {
+  margin: 0;
+  padding: 10px 20px;
+  font-size: .85rem;
+  color: var(--muted);
+}
+.et-root .life-editor-frame {
+  display: block;
+  width: 100%;
+  height: min(670px, 73dvh);
+  border: 0;
+  background: var(--et-background);
+}

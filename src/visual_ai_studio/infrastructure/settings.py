@@ -13,6 +13,7 @@ from pydantic import (
     BaseModel,
     Field,
     HttpUrl,
+    field_validator,
 )
 
 SERVICE_NAME = "Visual AI Studio"
@@ -43,6 +44,14 @@ class AppSettings(BaseModel):
     )
 
     agent_url: HttpUrl | None = None
+    life_editor_url: HttpUrl | None = None
+
+    @field_validator("life_editor_url")
+    @classmethod
+    def validate_life_editor_url(cls, value: HttpUrl | None) -> HttpUrl | None:
+        if value and (value.username is not None or value.password is not None):
+            raise ValueError("L’URL Life Editor doit être renseignée sans identifiants.")
+        return value
 
     max_file_size_mb: int = Field(
         default=50,

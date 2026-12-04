@@ -114,6 +114,7 @@ def _apply_environment_settings(context: ApplicationContext, data_root: Path) ->
         "VISUAL_AI_WEBHOOK_URL": ("webhook_url", str),
         "VISUAL_AI_AUTH_HEADER": ("auth_header_name", str),
         "VISUAL_AI_AGENT_URL": ("agent_url", str),
+        "VISUAL_AI_LIFE_EDITOR_URL": ("life_editor_url", str),
         "VISUAL_AI_TIMEOUT_SECONDS": ("timeout_seconds", float),
         "VISUAL_AI_MAX_FILE_SIZE_MB": ("max_file_size_mb", int),
     }
@@ -157,6 +158,7 @@ def _settings_payload(context: ApplicationContext, root: Path, preview: bool) ->
         "preview": preview,
         "timeout_seconds": context.settings.timeout_seconds,
         "agent_url": str(context.settings.agent_url or ""),
+        "life_editor_url": str(context.settings.life_editor_url or ""),
         "max_file_size_mb": context.settings.max_file_size_mb,
         "storage_root": str(root),
     }
