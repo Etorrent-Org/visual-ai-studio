@@ -1,0 +1,114 @@
+/* Visual AI Studio — adaptation locale Zen Glass Graphite.
+ * Identité : contour bleu glacier ; matériaux neutres et états métier inchangés.
+ * Chargé après visual-ai.css, sans dépendance au dépôt privé. */
+.app-shell.et-root {
+  --et-zen-outline-rgb: 169, 197, 232;
+  --zen-edge: rgba(var(--et-zen-outline-rgb), .38);
+  --zen-line: rgba(var(--et-zen-outline-rgb), .24);
+  --zen-strong: rgba(var(--et-zen-outline-rgb), .68);
+  --zen-bg: #181b20;
+  --zen-backdrop: radial-gradient(ellipse at 12% 8%, #626873, transparent 42%), radial-gradient(ellipse at 86% 14%, #50545c, transparent 38%), radial-gradient(ellipse at 62% 83%, #49515c, transparent 55%), linear-gradient(145deg, #292d34, #12151b);
+  --zen-material: linear-gradient(155deg, rgba(255,255,255,.19), rgba(255,255,255,.025) 32%, rgba(15,18,24,.25) 70%, rgba(220,228,240,.10)), rgba(22,26,32,.16);
+  --zen-shadow: inset 0 1px 0 rgba(255,255,255,.52), inset 1px 0 0 rgba(255,255,255,.12), inset 0 -1px 0 rgba(255,255,255,.12), 0 12px 32px rgba(0,0,0,.24);
+  --zen-capsule: linear-gradient(155deg, rgba(255,255,255,.22), rgba(20,24,30,.19) 65%, rgba(255,255,255,.08));
+  --et-background: var(--zen-bg);
+  --et-card: #252930;
+  --et-card-muted: #30343b;
+  --et-foreground: #f2f3f5;
+  --et-muted-foreground: #c0c6ce;
+  --et-border: var(--zen-line);
+  --et-input-border: var(--zen-line);
+  --et-focus: #d3f0d9;
+  --muted-2: #c0c6ce;
+  --radius: 1.5rem;
+  --radius-sm: 1rem;
+  background: var(--zen-bg) var(--zen-backdrop) fixed;
+  color: var(--et-foreground);
+  min-width: 0;
+}
+body:has(.app-shell.et-root) { background: #181b20; color: #f2f3f5; }
+.et-root :is(.panel,.sidebar,.project-context,.sticky-actions,.image-card,.format-banner) {
+  background: var(--zen-material);
+  border: 1px solid var(--zen-edge);
+  border-radius: 1.5rem;
+  box-shadow: var(--zen-shadow);
+}
+.et-root .sidebar { margin: 12px 0 12px 12px; top: 12px; min-height: calc(100dvh - 24px); background-color: rgba(20,24,31,.46); }
+.et-root .sidebar .brand-lockup strong { letter-spacing: .07em; }
+.et-root .project-context { margin: 12px 16px 0; top: 12px; background-color: rgba(20,24,31,.68); }
+.et-root .page-title-row h1 { font-weight: 650; letter-spacing: -.05em; }
+.et-root .library-title { border-color: var(--zen-line); }
+.et-root .library-title .eyebrow, .et-root .eyebrow { color: var(--et-muted-foreground); }
+.et-root :is(.button--primary,.button--soft,.button--ghost,.nav-item--active,.workflow-step--active,.library-filters button[aria-pressed="true"]) {
+  background: var(--zen-capsule);
+  border: 1px solid var(--zen-line);
+  border-radius: 999px;
+  color: var(--text);
+  box-shadow: inset 0 1px rgba(255,255,255,.27), 0 3px 9px rgba(0,0,0,.16);
+}
+.et-root .button--primary, .et-root .nav-item--active, .et-root .workflow-step--active { border-color: var(--zen-strong); }
+.et-root .button--primary:not(:disabled):hover { background: var(--zen-capsule), rgba(255,255,255,.09); border-color: var(--zen-strong); box-shadow: inset 0 1px rgba(255,255,255,.36); }
+.et-root :is(.nav-item,.workflow-step,.library-filters button) { border-radius: 999px; min-height: 44px; }
+.et-root .nav-item { color: var(--muted); }
+.et-root .nav-item--active, .et-root .workflow-step--active { color: var(--text); }
+.et-root :is(.button,.icon-button) { min-height: 44px; }
+.et-root .icon-button { min-width: 44px; border-radius: 999px; color: var(--text); background: var(--zen-capsule); border-color: var(--zen-line); }
+.et-root .icon-button:hover:not(:disabled) { background: var(--zen-capsule); border-color: var(--zen-strong); }
+.et-root :is(.workflow-step__icon,.format-banner__icon,.settings-icon,.drop-zone__icon,.guide-list li > span,.delivery-action__icon,.folder-card--parent) { color: var(--text); background: rgba(255,255,255,.07); border-color: var(--zen-line); }
+.et-root .workflow-step--active .workflow-step__icon { color: var(--text); background: rgba(255,255,255,.09); border-color: var(--zen-line); }
+.et-root :is(.format-pill,.hash-pill) { background: rgba(255,255,255,.07); border-color: var(--zen-line); color: var(--text); }
+.et-root :is(.reference-box,.prompt-preview,.drop-zone,.empty-canvas,.image-count-control,.delivery-action,.folder-card,.folder-current,.search-box) {
+  background: rgba(17,21,28,.32); border-color: var(--zen-line); border-radius: 1rem; color: var(--text);
+}
+.et-root :is(.delivery-action,.folder-card):hover:not(:disabled) { background: rgba(255,255,255,.08); border-color: var(--zen-strong); }
+.et-root :is(input:not([type="checkbox"]):not([type="file"]),select,textarea) { background: #252930; border-color: var(--zen-line); color: var(--text); }
+.et-root .search-box input:not([type="checkbox"]):not([type="file"]) { background: transparent; }
+.et-root :is(input,textarea,select):focus { border-color: var(--zen-strong); box-shadow: none; }
+.et-root :is(input,textarea)::placeholder { color: var(--muted); opacity: 1; }
+.et-root :is(button,input,select,textarea,summary,a):focus-visible { outline: 2px solid var(--et-focus); outline-offset: 3px; }
+.et-root .image-count-control button { color: var(--text); background: rgba(255,255,255,.05); border-color: var(--zen-line); }
+.et-root .image-count-control button:disabled { opacity: .45; }
+.et-root :is(.field > span,.page-subtitle,.guide-list p,.reference-box span,.drop-zone span,.approval-panel p,.image-card figcaption,.export-hero p,.delivery-action small,.settings-copy p,.settings-field-note,.settings-hint,.empty-note,.modal__body,.artifact-line small,.image-count-control > span,.format-banner > div:nth-child(2) span,.empty-state,.empty-canvas,.empty-state strong,.empty-canvas strong,.busy-indicator) { color: var(--muted); }
+.et-root .reference-box strong { color: var(--text); }
+.et-root .image-card img { background: #181b20; }
+.et-root :is(.modal,.toast,.busy-indicator) { background: #252930; color: var(--text); box-shadow: var(--zen-shadow); }
+.et-root .modal { border: 1px solid var(--zen-edge); border-radius: 1.5rem; }
+/* Les notifications et badges sémantiques conservent leurs bordures existantes. */
+.et-root .toast--info, .et-root .busy-indicator { border-color: var(--zen-line); }
+.et-root .busy-indicator span { border-color: rgba(255,255,255,.2); border-top-color: var(--text); }
+.loading-screen:has(.loading-et-seal) { background: #181b20; color: #f2f3f5; }
+.loading-screen span { color: #c0c6ce; }
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  @media (min-width: 768px) and (pointer: fine) {
+    .et-root :is(.sidebar,.project-context,.sticky-actions) { backdrop-filter: blur(22px) saturate(145%); -webkit-backdrop-filter: blur(22px) saturate(145%); }
+  }
+}
+@media (max-width: 1160px) and (min-width: 861px) { .et-root .sidebar { margin-left: 8px; padding-inline: 8px; } }
+@media (max-width: 860px) {
+  .et-root .sidebar { margin: 8px; top: 8px; min-height: 64px; height: auto; gap: 4px; background-color: rgba(20,24,31,.78); }
+  .et-root .sidebar nav { min-width: 0; gap: 4px; }
+  .et-root .sidebar nav .nav-item { min-height: 44px; padding-inline: 8px; }
+  .et-root .project-context { margin: 12px 14px 0; }
+  .et-root :is(.panel,.image-card,.format-banner) { border-radius: 1.25rem; }
+  .et-root .workflow-rail { flex-wrap: wrap; }
+}
+@media (max-width: 480px) {
+  .et-root .sidebar nav .nav-item { gap: 5px; }
+  .et-root .sidebar nav .nav-item span { font-size: .70rem; }
+  .et-root .sidebar .brand-lockup { padding-right: 0; }
+  .et-root .workflow-step { min-width: 0; white-space: normal; }
+}
+@media (max-width: 767px), (pointer: coarse) {
+  .app-shell.et-root { background-attachment: scroll; }
+  .et-root :is(.panel,.sidebar,.project-context,.sticky-actions,.modal) { backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .et-root *, .et-root *::before, .et-root *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .et-root :is(.panel,.sidebar,.project-context,.sticky-actions,.image-card,.format-banner,.modal,.toast,.reference-box,.prompt-preview,.drop-zone,.button--primary,.button--soft,.button--ghost,.nav-item--active,.workflow-step--active) { background: #20242c; border-color: #aeb5c0; backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; }
+}
+@media (forced-colors: active) {
+  .app-shell.et-root, .et-root :is(.panel,.sidebar,.project-context,.sticky-actions,.image-card,.format-banner,.modal,.toast,.button,.nav-item,.workflow-step) { background: Canvas; color: CanvasText; border-color: CanvasText; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .et-root :is(button,input,select,textarea,summary,a):focus-visible { outline: 2px solid Highlight; }
+}
