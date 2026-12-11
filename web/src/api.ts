@@ -65,6 +65,9 @@ export const api = {
       body: "{}",
     }),
 
+  restoreProject: (projectId: string) =>
+    json<Project>(`/api/projects/${projectId}/restore`, { method: "POST" }),
+
   saveBrief: (
     projectId: string,
     brief: Brief,

@@ -109,8 +109,10 @@ export interface AppSettings {
   webhook_secret_configured: boolean;
   timeout_seconds: number;
   agent_url: string;
+  life_editor_url?: string;
   max_file_size_mb: number;
   storage_root: string;
+  preview?: boolean;
 }
 
 export interface SettingsUpdate {

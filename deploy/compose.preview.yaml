@@ -1,0 +1,20 @@
+name: visual-ai-studio-preview
+services:
+  studio:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: visual-ai-studio-preview:local
+    environment:
+      VISUAL_AI_PREVIEW: "1"
+      VISUAL_AI_DATA_DIR: /data
+    ports:
+      - "127.0.0.1:${VISUAL_AI_PREVIEW_PORT:-13093}:8000"
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /data:uid=10001,gid=10001,mode=0700,size=512m
+      - /tmp:uid=10001,gid=10001,mode=0700,size=256m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128

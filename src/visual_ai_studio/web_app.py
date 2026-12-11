@@ -2,14 +2,16 @@ from __future__ import annotations
 
 import mimetypes
 import os
+import re
 import shutil
 import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID, uuid4
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, HttpUrl, TypeAdapter, ValidationError
 from starlette.background import BackgroundTask
@@ -25,15 +27,16 @@ from visual_ai_studio.domain.models import (
 from visual_ai_studio.domain.normalization import find_close_values, normalize_value
 from visual_ai_studio.domain.output_modes import OUTPUT_MODE_PRESETS
 from visual_ai_studio.domain.statuses import ArtifactType, ProjectStatus
-from visual_ai_studio.domain.validators import validate_artifact_package
+from visual_ai_studio.domain.validators import IMAGE_EXTENSIONS
 from visual_ai_studio.infrastructure.automation_runs import AutomationRunRepository
+from visual_ai_studio.infrastructure.database import ProjectChangedError
 from visual_ai_studio.infrastructure.settings import AppSettings
 from visual_ai_studio.infrastructure.webhook_client import WebhookClient
 from visual_ai_studio.services.export_service import export_project_bundle
 from visual_ai_studio.services.submission_service import SubmissionService, can_submit
+from visual_ai_studio.web_storage import artifact_path, load_report, store_upload
 
-IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
-ALLOWED_UPLOAD_EXTENSIONS = IMAGE_EXTENSIONS | {".md", ".txt", ".json"}
+HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,120}")
 
 
 class BriefRequest(BaseModel):
@@ -62,8 +65,8 @@ def _is_within(path: Path, root: Path) -> bool:
 
 
 def _safe_filename(filename: str | None) -> str:
-    cleaned = Path(filename or "fichier").name.strip()
-    return cleaned or "fichier"
+    cleaned = Path((filename or "fichier").replace(chr(92), "/")).name.strip()
+    return cleaned if cleaned not in {"", ".", ".."} else "fichier"
 
 
 def _project_payload(project: Project) -> dict[str, Any]:
@@ -111,6 +114,7 @@ def _apply_environment_settings(context: ApplicationContext, data_root: Path) ->
         "VISUAL_AI_WEBHOOK_URL": ("webhook_url", str),
         "VISUAL_AI_AUTH_HEADER": ("auth_header_name", str),
         "VISUAL_AI_AGENT_URL": ("agent_url", str),
+        "VISUAL_AI_LIFE_EDITOR_URL": ("life_editor_url", str),
         "VISUAL_AI_TIMEOUT_SECONDS": ("timeout_seconds", float),
         "VISUAL_AI_MAX_FILE_SIZE_MB": ("max_file_size_mb", int),
     }
@@ -144,15 +148,17 @@ def _webhook_secret(context: ApplicationContext) -> str:
     return os.getenv("VISUAL_AI_WEBHOOK_SECRET", "").strip()
 
 
-def _settings_payload(context: ApplicationContext, root: Path) -> dict[str, Any]:
+def _settings_payload(context: ApplicationContext, root: Path, preview: bool) -> dict[str, Any]:
     return {
         "projects_dir": str(context.settings.projects_dir),
         "webhook_configured": bool(context.settings.webhook_url),
         "webhook_url": str(context.settings.webhook_url or ""),
         "auth_header_name": context.settings.auth_header_name,
-        "webhook_secret_configured": bool(_webhook_secret(context)),
+        "webhook_secret_configured": not preview and bool(_webhook_secret(context)),
+        "preview": preview,
         "timeout_seconds": context.settings.timeout_seconds,
         "agent_url": str(context.settings.agent_url or ""),
+        "life_editor_url": str(context.settings.life_editor_url or ""),
         "max_file_size_mb": context.settings.max_file_size_mb,
         "storage_root": str(root),
     }
@@ -201,85 +207,29 @@ def _prepare_collection(
     return brief
 
 
-def _resolve_artifact_path(
-    context: ApplicationContext,
-    project: Project,
-    artifact: Artifact,
-) -> Path:
-    stored = Path(artifact.local_path)
-    if stored.is_file():
-        return stored
-
-    # Compatibilité avec les chemins absolus Windows présents dans la base
-    # historique lorsque le dossier projects est monté dans Docker.
-    fallback = (
-        context.settings.projects_dir
-        / str(project.id)
-        / f"v{project.version}"
-        / "artifacts"
-        / artifact.filename
-    )
-    return fallback
-
-
-def _report_from_storage(
-    context: ApplicationContext,
-    project: Project,
-) -> ValidationReport | None:
-    stored_artifacts = context.artifact_repository.list_for_project(project.id)
-    if not stored_artifacts:
-        return None
-
-    paths = [_resolve_artifact_path(context, project, item) for item in stored_artifacts]
-    validated = validate_artifact_package(
-        project.id,
-        paths,
-        expected_width=project.brief.target_width,
-        expected_height=project.brief.target_height,
-    )
-    resolved_artifacts = [
-        item.model_copy(update={"local_path": path}, deep=True)
-        for item, path in zip(stored_artifacts, paths, strict=True)
-    ]
-    return ValidationReport(
-        artifacts=resolved_artifacts,
-        issues=validated.issues,
-        markdown_metadata=validated.markdown_metadata,
-    )
-
-
-async def _store_upload(upload: UploadFile, target: Path, max_bytes: int) -> Path:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    total = 0
-    with target.open("wb") as stream:
-        while True:
-            chunk = await upload.read(1024 * 1024)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > max_bytes:
-                stream.close()
-                target.unlink(missing_ok=True)
-                raise HTTPException(
-                    status_code=413,
-                    detail=f"{target.name} dépasse la limite de taille autorisée.",
-                )
-            stream.write(chunk)
-    await upload.close()
-    return target
-
-
 def create_app(data_root: Path | None = None, web_dist: Path | None = None) -> FastAPI:
     root = Path(data_root or os.getenv("VISUAL_AI_DATA_DIR", "").strip() or "/data").resolve()
     root.mkdir(parents=True, exist_ok=True)
 
     context = build_application(root)
-    _apply_environment_settings(context, root)
+    preview = os.getenv("VISUAL_AI_PREVIEW") == "1"
+    if preview:
+        context.settings = AppSettings(projects_dir=root / "projects")
+        context.artifact_service.projects_dir = context.settings.projects_dir
+    else:
+        _apply_environment_settings(context, root)
 
     app = FastAPI(title="IA Art Studio Pro", version="0.4.0")
     app.state.context = context
     app.state.data_root = root
-    app.state.reports: dict[str, ValidationReport] = {}
+    def require_integrations() -> None:
+        if preview:
+            raise HTTPException(
+                status_code=403, detail="Intégrations désactivées en préproduction."
+            )
+
+    def settings_payload() -> dict[str, Any]:
+        return _settings_payload(context, root, preview)
 
     def get_project(project_id: UUID) -> Project:
         project = context.project_service.get(project_id)
@@ -287,14 +237,18 @@ def create_app(data_root: Path | None = None, web_dist: Path | None = None) -> F
             raise HTTPException(status_code=404, detail="Projet introuvable.")
         return project
 
-    def get_report(project: Project) -> ValidationReport | None:
-        cached = app.state.reports.get(str(project.id))
-        if cached is not None:
-            return cached
-        report = _report_from_storage(context, project)
-        if report is not None:
-            app.state.reports[str(project.id)] = report
-        return report
+    def get_report(project: Project, *, verify_hashes: bool = False) -> ValidationReport | None:
+        return load_report(context, root, project, verify_hashes=verify_hashes)
+
+    @app.exception_handler(ProjectChangedError)
+    def project_changed(_request: Request, error: ProjectChangedError) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"detail": str(error)})
+
+    def get_editable_project(project_id: UUID) -> Project:
+        project = get_project(project_id)
+        if project.status is ProjectStatus.ARCHIVED:
+            raise HTTPException(status_code=409, detail="Le projet est archivé.")
+        return project
 
     @app.get("/api/health")
     def health() -> dict[str, str]:
@@ -312,7 +266,7 @@ def create_app(data_root: Path | None = None, web_dist: Path | None = None) -> F
                 for item in context.project_service.collections()
             ],
             "styles": context.project_service.styles(),
-            "settings": _settings_payload(context, root),
+            "settings": settings_payload(),
             "statuses": [item.value for item in ProjectStatus],
             "modes": [
                 {
@@ -352,9 +306,13 @@ def create_app(data_root: Path | None = None, web_dist: Path | None = None) -> F
         archived = context.project_service.archive(get_project(project_id))
         return _project_payload(archived)
 
+    @app.post("/api/projects/{project_id}/restore")
+    def restore_project(project_id: UUID) -> dict[str, Any]:
+        return _project_payload(context.project_service.restore(get_project(project_id)))
+
     @app.put("/api/projects/{project_id}/brief")
     def save_brief(project_id: UUID, request: BriefRequest) -> dict[str, Any]:
-        project = get_project(project_id)
+        project = get_editable_project(project_id)
         had_prompt = bool(project.prompt_text)
         brief = _prepare_collection(
             context,
@@ -362,7 +320,11 @@ def create_app(data_root: Path | None = None, web_dist: Path | None = None) -> F
             request.confirm_new_collection,
         )
         try:
-            saved = context.project_service.save_brief(project, brief)
+            saved = context.project_service.save_brief(
+                project, brief, has_result=get_report(project) is not None
+            )
+        except ProjectChangedError:
+            raise
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {
@@ -372,15 +334,19 @@ def create_app(data_root: Path | None = None, web_dist: Path | None = None) -> F
 
     @app.post("/api/projects/{project_id}/prompt")
     def prepare_prompt(project_id: UUID, request: BriefRequest) -> dict[str, Any]:
-        project = get_project(project_id)
+        project = get_editable_project(project_id)
         brief = _prepare_collection(
             context,
             request.brief,
             request.confirm_new_collection,
         )
         try:
-            saved = context.project_service.save_brief(project, brief)
+            saved = context.project_service.save_brief(
+                project, brief, has_result=get_report(project) is not None
+            )
             prepared = context.project_service.generate_prompt(saved)
+        except ProjectChangedError:
+            raise
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return _project_payload(prepared)
@@ -388,66 +354,62 @@ def create_app(data_root: Path | None = None, web_dist: Path | None = None) -> F
     @app.post("/api/projects/{project_id}/mark-sent")
     def mark_sent(project_id: UUID) -> dict[str, Any]:
         try:
-            updated = context.project_service.mark_sent_to_agent(get_project(project_id))
+            updated = context.project_service.mark_sent_to_agent(get_editable_project(project_id))
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return _project_payload(updated)
 
     @app.post("/api/projects/{project_id}/reference")
-    async def upload_reference(
+    def upload_reference(
         project_id: UUID,
         file: Annotated[UploadFile, File()],
     ) -> dict[str, str]:
-        project = get_project(project_id)
+        project = get_editable_project(project_id)
         filename = _safe_filename(file.filename)
         if Path(filename).suffix.lower() not in IMAGE_EXTENSIONS:
             raise HTTPException(status_code=400, detail="Format d'image non pris en charge.")
-        target = (
-            context.settings.projects_dir
-            / str(project.id)
-            / f"v{project.version}"
-            / "reference"
-            / filename
+        parent = (
+            context.settings.projects_dir / str(project.id) / f"v{project.version}" / "reference"
         )
-        await _store_upload(file, target, context.artifact_service.max_bytes)
+        if not _is_within(parent, root):
+            raise HTTPException(status_code=400, detail="Stockage de référence invalide.")
+        reference = parent / f"reference-{uuid4().hex}"
+        reference.mkdir(parents=True)
+        target = reference / filename
+        try:
+            store_upload(file, target, context.artifact_service.max_bytes)
+        except Exception:
+            shutil.rmtree(target.parent, ignore_errors=True)
+            raise
         return {"path": str(target), "filename": filename}
 
     @app.post("/api/projects/{project_id}/artifacts")
-    async def import_artifacts(
+    def import_artifacts(
         project_id: UUID,
         files: Annotated[list[UploadFile], File()],
     ) -> dict[str, Any]:
-        project = get_project(project_id)
-        if not files:
-            raise HTTPException(status_code=400, detail="Aucun fichier fourni.")
+        project = get_editable_project(project_id)
+        names = [_safe_filename(upload.filename) for upload in files]
+        if len(set(name.casefold() for name in names)) != len(names):
+            raise HTTPException(status_code=400, detail="Deux fichiers portent le même nom.")
+        project_dir = context.settings.projects_dir / str(project.id) / f"v{project.version}"
+        for directory in (project_dir / "artifacts", root / "_uploads"):
+            if not _is_within(directory, root):
+                raise HTTPException(status_code=400, detail="Stockage des imports invalide.")
 
-        temp_root = root / "_uploads" / uuid4().hex
-        temp_root.mkdir(parents=True, exist_ok=True)
-        paths: list[Path] = []
-        try:
-            for upload in files:
-                filename = _safe_filename(upload.filename)
-                suffix = Path(filename).suffix.lower()
-                if suffix not in ALLOWED_UPLOAD_EXTENSIONS:
-                    # Le validateur historique ignore ces formats avec un avertissement.
-                    # On les conserve ici pour reproduire exactement ce comportement.
-                    pass
-                paths.append(
-                    await _store_upload(
-                        upload,
-                        temp_root / filename,
-                        context.artifact_service.max_bytes,
-                    )
-                )
-
+        upload_dir = root / "_uploads"
+        upload_dir.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=upload_dir) as temporary:
+            paths = [Path(temporary) / name for name in names]
+            for upload, path in zip(files, paths, strict=True):
+                store_upload(upload, path, context.artifact_service.max_bytes)
             try:
                 report = context.artifact_service.import_package(project, paths)
+            except ProjectChangedError:
+                raise
             except (OSError, ValueError) as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-        finally:
-            shutil.rmtree(temp_root, ignore_errors=True)
+                raise HTTPException(status_code=400, detail="Import impossible.") from exc
 
-        app.state.reports[str(project.id)] = report
         return _report_payload(project, report)
 
     @app.get("/api/projects/{project_id}/validation")
@@ -461,17 +423,20 @@ def create_app(data_root: Path | None = None, web_dist: Path | None = None) -> F
                 "automatic_checks_passed": False,
                 "ready": False,
             }
-        return _report_payload(project, report)
+        return _report_payload(project, report, project.status is ProjectStatus.VALIDATED)
 
     @app.post("/api/projects/{project_id}/approve")
     def approve(project_id: UUID, request: ApprovalRequest) -> dict[str, Any]:
-        project = get_project(project_id)
+        project = get_editable_project(project_id)
         report = get_report(project)
         confirmations = HumanConfirmations(approved=request.approved)
         ready = can_submit(report, confirmations)
-        if ready:
-            project.status = ProjectStatus.VALIDATED
-            context.project_repository.save(project)
+        status = ProjectStatus.VALIDATED if ready else ProjectStatus.BRIEF
+        if project.status is not status:
+            saved_at = project.updated_at
+            project.status = status
+            project.updated_at = datetime.now(UTC)
+            context.project_repository.save(project, expected_updated_at=saved_at)
         return {
             "project": _project_payload(project),
             "ready": ready,
@@ -480,20 +445,26 @@ def create_app(data_root: Path | None = None, web_dist: Path | None = None) -> F
     @app.get("/api/projects/{project_id}/artifacts/{artifact_id}/content")
     def artifact_content(project_id: UUID, artifact_id: UUID) -> FileResponse:
         project = get_project(project_id)
-        artifacts = context.artifact_repository.list_for_project(project.id)
+        present, report = context.artifact_repository.stored_report(project)
+        if present:
+            artifacts = report.artifacts if report else []
+        else:
+            artifacts = context.artifact_repository.list_for_project(project.id)
         artifact = next((item for item in artifacts if item.id == artifact_id), None)
-        if artifact is None:
+        path = artifact_path(context, root, project, artifact) if artifact else None
+        if path is None or artifact is None:
             raise HTTPException(status_code=404, detail="Livrable introuvable.")
-        path = _resolve_artifact_path(context, project, artifact)
-        if not path.is_file():
-            raise HTTPException(status_code=404, detail="Fichier introuvable.")
-        media_type, _ = mimetypes.guess_type(path.name)
-        return FileResponse(path, media_type=media_type)
+        media_type, _ = mimetypes.guess_type(artifact.filename)
+        return FileResponse(
+            path,
+            media_type=media_type or "application/octet-stream",
+            headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"},
+        )
 
     @app.post("/api/projects/{project_id}/export")
     def export_project(project_id: UUID, request: ApprovalRequest) -> FileResponse:
         project = get_project(project_id)
-        report = get_report(project)
+        report = get_report(project, verify_hashes=True)
         confirmations = HumanConfirmations(approved=request.approved)
         if report is None or not can_submit(report, confirmations):
             raise HTTPException(
@@ -502,17 +473,21 @@ def create_app(data_root: Path | None = None, web_dist: Path | None = None) -> F
             )
 
         temp_dir = Path(tempfile.mkdtemp(prefix="visual-ai-export-", dir=root))
-        export_root = temp_dir / "bundle"
-        target = export_project_bundle(project, report.artifacts, export_root)
-        archive_base = temp_dir / f"{project.slug}-v{project.version}"
-        archive_path = Path(
-            shutil.make_archive(
-                str(archive_base),
-                "zip",
-                root_dir=export_root,
-                base_dir=target.name,
+        try:
+            export_root = temp_dir / "bundle"
+            target = export_project_bundle(project, report.artifacts, export_root)
+            archive_base = temp_dir / f"{project.slug}-v{project.version}"
+            archive_path = Path(
+                shutil.make_archive(
+                    str(archive_base),
+                    "zip",
+                    root_dir=export_root,
+                    base_dir=target.name,
+                )
             )
-        )
+        except Exception:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+            raise
         return FileResponse(
             archive_path,
             media_type="application/zip",
@@ -522,8 +497,9 @@ def create_app(data_root: Path | None = None, web_dist: Path | None = None) -> F
 
     @app.post("/api/projects/{project_id}/submit")
     def submit(project_id: UUID, request: ApprovalRequest) -> dict[str, Any]:
-        project = get_project(project_id)
-        report = get_report(project)
+        require_integrations()
+        project = get_editable_project(project_id)
+        report = get_report(project, verify_hashes=True)
         if report is None:
             raise HTTPException(status_code=400, detail="Aucun résultat à envoyer.")
         if not context.settings.webhook_url:
@@ -568,6 +544,7 @@ def create_app(data_root: Path | None = None, web_dist: Path | None = None) -> F
 
     @app.put("/api/settings")
     def save_settings(request: SettingsRequest) -> dict[str, Any]:
+        require_integrations()
         candidate = Path(request.projects_dir or context.settings.projects_dir)
         if not candidate.is_absolute():
             candidate = root / candidate
@@ -598,9 +575,7 @@ def create_app(data_root: Path | None = None, web_dist: Path | None = None) -> F
 
         if request.auth_header_name is not None:
             header_name = request.auth_header_name.strip()
-            if not header_name or len(header_name) > 120 or any(
-                character.isspace() for character in header_name
-            ):
+            if not HEADER_NAME.fullmatch(header_name):
                 raise HTTPException(
                     status_code=400,
                     detail="Le nom du header d’authentification est invalide.",
@@ -628,11 +603,12 @@ def create_app(data_root: Path | None = None, web_dist: Path | None = None) -> F
         context.artifact_service.projects_dir = candidate
         return {
             "projects_dir": str(candidate),
-            "settings": _settings_payload(context, root),
+            "settings": settings_payload(),
         }
 
     @app.post("/api/settings/test-webhook")
     def test_webhook() -> dict[str, Any]:
+        require_integrations()
         if not context.settings.webhook_url:
             raise HTTPException(status_code=400, detail="Webhook non configuré.")
 
@@ -649,8 +625,17 @@ def create_app(data_root: Path | None = None, web_dist: Path | None = None) -> F
     if assets.is_dir():
         app.mount("/assets", StaticFiles(directory=assets), name="assets")
 
+    # Vite recopie les fichiers web/public/ directement dans dist/.
+    # La route SPA de repli retournerait index.html pour /brand/*.svg ;
+    # monter explicitement le sous-répertoire de signature.
+    brand = dist / "brand"
+    if brand.is_dir():
+        app.mount("/brand", StaticFiles(directory=brand), name="brand")
+
     @app.get("/{path:path}", include_in_schema=False, response_model=None)
     def spa(path: str) -> FileResponse | HTMLResponse:
+        if path == "api" or path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Route API introuvable.")
         index = dist / "index.html"
         if index.is_file():
             return FileResponse(index)

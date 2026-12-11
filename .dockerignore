@@ -16,3 +16,7 @@ data
 *.db
 *.sqlite
 *.sqlite3
+.env
+.env.*
+artifacts
+web/*.tsbuildinfo

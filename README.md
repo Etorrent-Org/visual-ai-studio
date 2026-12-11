@@ -194,3 +194,19 @@ Visual AI Studio est distribué sous **licence MIT**. Consultez [`LICENSE`](LICE
 ## Version
 
 Version web : **0.3.0**.
+
+## Préproduction et maintenance
+
+La bibliothèque permet de reprendre un projet au brief, au prompt, au résultat ou à l'export selon son avancement. Un changement de brief crée une nouvelle version quand le projet possède déjà un prompt ou un résultat. Le rapport est enregistré avec son paquet et reste consultable après redémarrage.
+
+La [recette isolée et le guide de déploiement](docs/PREPRODUCTION-DEPLOIEMENT.md) détaillent le démarrage sans données réelles, les tests Chromium et le retour arrière. L'[audit du refactoring](docs/AUDIT-REFACTORING-20261204.md) documente les écarts et les évolutions proposées.
+
+## Éditer un brief avec Life Editor
+
+Une fois Life Editor configuré, **Modifier dans Life Editor** ouvre l’éditeur depuis le champ **Idée / demande**. Le bouton éclair de Life Editor reporte le Markdown dans ce champ. Le brouillon suit ensuite l’enregistrement habituel. Fermer l’éditeur sans appliquer conserve le brief du Studio. Le titre du projet et le prompt généré se gèrent dans le Studio.
+
+- Sur le service Studio, définir `VISUAL_AI_LIFE_EDITOR_URL` avec l’URL de Life Editor accessible depuis le navigateur, sans identifiants. Sur une installation avec un Compose personnalisé, transmettre cette variable au conteneur via `environment` ou l’environnement de déploiement.
+- Sur le service Life Editor, ajouter l’origine exacte de Visual AI Studio (schéma, hôte et port, sans chemin ni barre oblique finale) à `LIFE_EDITOR_PARENT_ORIGINS`. Conserver les autres origines déjà autorisées. Les deux applications doivent utiliser des origines distinctes. Si le Studio est en HTTPS, Life Editor doit aussi être en HTTPS.
+- Si Life Editor n’écoute que sur la boucle locale du serveur, utiliser deux tunnels SSH pour une recette locale, ou une adresse HTTPS privée pour l’usage régulier. L’URL réglée pour le Studio doit être celle que le navigateur voit. Le mode de préproduction isolé désactive cette intégration. Pour la tester, lancer une instance de recette avec son propre dossier de données et sans configuration n8n.
+
+La recette navigateur dédiée s’exécute contre ces deux instances avec `ET_TEST_BASE_URL=http://127.0.0.1:13110 python tests/visual/test_life_editor.py`.

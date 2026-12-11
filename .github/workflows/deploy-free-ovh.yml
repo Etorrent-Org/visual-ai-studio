@@ -2,11 +2,6 @@ name: Deploy IA Art Studio Free to OVH
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "free/**"
-      - ".github/workflows/deploy-free-ovh.yml"
 
 permissions:
   contents: read
