@@ -1,16 +1,6 @@
 name: Docker Hub - build and publish
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'Dockerfile'
-      - 'pyproject.toml'
-      - 'src/**'
-      - 'web/**'
-      - 'README.md'
-      - '.dockerignore'
-      - '.github/workflows/dockerhub-publish.yml'
   workflow_dispatch:
 
 permissions:
